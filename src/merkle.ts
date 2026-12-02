@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 export function canonical(value: unknown): string {
+  if (value === undefined) throw new Error("undefined in canonical JSON");
   if (value === null || typeof value !== "object") {
     if (typeof value === "number" && !Number.isInteger(value)) throw new Error(`non-integer number in canonical JSON: ${value}`);
     return JSON.stringify(value);

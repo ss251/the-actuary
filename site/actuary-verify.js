@@ -19,6 +19,7 @@ const BATCH_DISCRIMINATOR = [156, 194, 70, 44, 22, 88, 137, 44];
 const COMMIT_DISCRIMINATOR = [27, 234, 100, 224, 134, 31, 168, 142];
 
 export function canonical(value) {
+  if (value === undefined) throw new Error("undefined in canonical JSON");
   if (value === null || typeof value !== "object") {
     if (typeof value === "number" && !Number.isInteger(value)) throw new Error(`non-integer number in canonical JSON: ${value}`);
     return JSON.stringify(value);
