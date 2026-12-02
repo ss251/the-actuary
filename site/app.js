@@ -155,7 +155,7 @@ async function scoreboard() {
     const br = s.brier[h];
     view.querySelector("#chart-note").innerHTML = br.n
       ? `${br.n.toLocaleString("en")} forecasts resolved; ${br.alive} of those pools were still trading. Brier score ${br.model.toFixed(4)}, against ${br.base_rate.toFixed(4)} for always forecasting the backfill base rate of ${pctBp(br.base_rate_bp)}; lower is better. Click a dot to see its forecasts.`
-      : `No ${h}-hour outcomes yet; the first land about ${utc(s.first_outcome_at + (h - 24) * 3600)}. Until then the hollow circles show how the model did on pools from before launch.`;
+      : `No ${h}-hour outcomes yet; ${s.first_outcome_at ? `the first land about ${utc(s.first_outcome_at + (h - 24) * 3600)}` : `the first land ${h} hours after the first batch that passes verification`}. Until then the hollow circles show how the model did on pools from before launch.`;
   };
   view.querySelectorAll("[data-h]").forEach((b) => b.addEventListener("click", () => draw(Number(b.dataset.h))));
   draw(24);
