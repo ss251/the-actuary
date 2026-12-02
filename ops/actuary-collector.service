@@ -8,6 +8,8 @@ Type=simple
 WorkingDirectory=%h/hackathons/longtail/actuary
 EnvironmentFile=%h/hackathons/longtail/actuary/.env.local
 ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning src/collector.ts
+StandardOutput=append:%h/hackathons/longtail/actuary/data/collector.log
+StandardError=append:%h/hackathons/longtail/actuary/data/collector.log
 Restart=always
 RestartSec=20
 TimeoutStopSec=60
