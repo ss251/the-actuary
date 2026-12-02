@@ -1,0 +1,127 @@
+{
+ "hash": "8744be4161ce13263059d94cb2bdb35c21b9001c2f9525e62e7d5ff9afb4e7f6",
+ "h24": {
+  "n": 1002,
+  "alive": 15,
+  "followed": 3,
+  "lambda": 3,
+  "cvBrier": 0.01393,
+  "baseBrier": 0.01475,
+  "cvAuc": 0.89,
+  "coef": {
+   "bias": -5.152,
+   "traded_m5": 0.511,
+   "traded_m15": 0.806,
+   "traded_m30": 0.851,
+   "vol_first_hour_ge_1k": 0.984,
+   "vol_first_hour_ge_10k": 0.988,
+   "vol_first_hour_ge_100k": -0.128
+  },
+  "calibration": [
+   {
+    "bin": "0-0.005",
+    "n": 0,
+    "meanForecast": null,
+    "observed": null
+   },
+   {
+    "bin": "0.005-0.01",
+    "n": 584,
+    "meanForecast": 0.0064,
+    "observed": 0
+   },
+   {
+    "bin": "0.01-0.02",
+    "n": 335,
+    "meanForecast": 0.0155,
+    "observed": 0.0149
+   },
+   {
+    "bin": "0.02-0.05",
+    "n": 54,
+    "meanForecast": 0.0363,
+    "observed": 0.0741
+   },
+   {
+    "bin": "0.05-0.1",
+    "n": 13,
+    "meanForecast": 0.0811,
+    "observed": 0.1538
+   },
+   {
+    "bin": "0.1-0.2",
+    "n": 11,
+    "meanForecast": 0.1477,
+    "observed": 0.2727
+   },
+   {
+    "bin": "0.2-0.5",
+    "n": 5,
+    "meanForecast": 0.271,
+    "observed": 0.2
+   },
+   {
+    "bin": "0.5-1",
+    "n": 0,
+    "meanForecast": null,
+    "observed": null
+   }
+  ]
+ },
+ "h72": {
+  "n": 618,
+  "alive": 4,
+  "followed": 2,
+  "shift": -1.27,
+  "calibration": [
+   {
+    "bin": "0-0.005",
+    "n": 518,
+    "meanForecast": 0.0023,
+    "observed": 0.0039
+   },
+   {
+    "bin": "0.005-0.01",
+    "n": 4,
+    "meanForecast": 0.0084,
+    "observed": 0
+   },
+   {
+    "bin": "0.01-0.02",
+    "n": 49,
+    "meanForecast": 0.0111,
+    "observed": 0.0408
+   },
+   {
+    "bin": "0.02-0.05",
+    "n": 24,
+    "meanForecast": 0.0245,
+    "observed": 0
+   },
+   {
+    "bin": "0.05-0.1",
+    "n": 23,
+    "meanForecast": 0.0705,
+    "observed": 0
+   },
+   {
+    "bin": "0.1-0.2",
+    "n": 0,
+    "meanForecast": null,
+    "observed": null
+   },
+   {
+    "bin": "0.2-0.5",
+    "n": 0,
+    "meanForecast": null,
+    "observed": null
+   },
+   {
+    "bin": "0.5-1",
+    "n": 0,
+    "meanForecast": null,
+    "observed": null
+   }
+  ]
+ }
+}

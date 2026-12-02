@@ -10,10 +10,12 @@
     "agent": "node --disable-warning=ExperimentalWarning src/agent.ts tick",
     "status": "node --disable-warning=ExperimentalWarning src/status.ts",
     "backfill": "node --disable-warning=ExperimentalWarning scripts/backfill-baserates.ts",
-    "fit": "node --disable-warning=ExperimentalWarning scripts/fit-v0.ts"
+    "fit": "node --disable-warning=ExperimentalWarning scripts/fit-v0.ts",
+    "export": "node --disable-warning=ExperimentalWarning scripts/export-public.ts",
+    "verify": "node --disable-warning=ExperimentalWarning scripts/verify.ts",
+    "site": "node --disable-warning=ExperimentalWarning scripts/serve.ts"
   },
   "dependencies": {
-    "@solana/web3.js": "^1.99.0",
-    "bs58": "^6.0.0"
+    "@solana/web3.js": "^1.99.0"
   }
 }

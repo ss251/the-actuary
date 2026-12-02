@@ -1,0 +1,319 @@
+import { verifyBatch, proofFor, hex } from "./actuary-verify.js";
+
+const view = document.getElementById("view");
+const cache = new Map();
+const get = (path) => {
+  if (!cache.has(path))
+    cache.set(
+      path,
+      fetch(`data/${path}`, { cache: "no-cache" }).then((r) => {
+        if (!r.ok) throw new Error(r.status === 404 ? "Not found." : `Could not load ${path} (${r.status}).`);
+        return r.json();
+      }),
+    );
+  return cache.get(path);
+};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const pctBp = (bp) => `${(bp / 100).toFixed(bp < 100 ? 2 : 1)}%`;
+const pctF = (f) => `${(f * 100).toFixed(f < 0.01 ? 2 : 1)}%`;
+const utc = (t) =>
+  new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" }) + " UTC";
+const span = (s) => (s >= 5400 ? `${Math.round(s / 3600)} h` : `${Math.max(1, Math.round(s / 60))} min`);
+const ago = (t) => {
+  const s = Date.now() / 1000 - t;
+  return s < 90 ? "just now" : `${span(s)} ago`;
+};
+const nowS = () => Math.floor(Date.now() / 1000);
+const short = (a) => (a && a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : (a ?? ""));
+const explorer = (kind, id, cluster) => `https://explorer.solana.com/${kind}/${id}${cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`}`;
+const ext = (href, text, cls = "") => `<a href="${href}" target="_blank" rel="noopener" class="${cls}">${text}</a>`;
+const label = (r) => esc(r.symbol || r.name || short(r.pool));
+const yn = (v) => (v ? "yes" : "no");
+
+function badge(r, h) {
+  const o = r.outcome?.[h];
+  if (o && o.status === "alive") return '<span class="badge alive">still trading</span>';
+  if (o && o.status === "dead") return '<span class="badge dead">stopped</span>';
+  if (o) return `<span class="badge unresolved" title="${esc(o.evidence?.reason)}">unresolved</span>`;
+  const due = r.created_at + h * 3600;
+  return `<span class="badge pending">${due > nowS() ? `due in ${span(due - nowS())}` : "checking"}</span>`;
+}
+
+function outcomeText(r, h) {
+  const o = r.outcome?.[h];
+  if (!o) return "";
+  const e = o.evidence ?? {};
+  if (o.status === "unresolved") return `<p class="small muted">Left out of the score: ${esc(e.reason)}.</p>`;
+  const where = e.dest ? ` (its own pool ${e.trades_h1}, the pool it migrated to ${e.dest_trades_h1})` : "";
+  return `<p class="small muted">${o.status === "alive" ? "Traded" : "No trades"} in the hour before the check at ${utc(o.at)}${where}.</p>`;
+}
+
+function forecastTable(rows) {
+  if (!rows.length) return '<p class="muted">No forecasts yet.</p>';
+  return `<table><thead><tr><th>Token</th><th class="hide-sm">DEX</th><th class="hide-sm">Launched</th><th class="num">24 h</th><th></th><th class="num">72 h</th><th></th></tr></thead><tbody>${rows
+    .map(
+      (r) =>
+        `<tr><td><a href="#/forecast/${r.batch}/${r.i}">${label(r)}</a></td><td class="hide-sm">${esc(r.dex)}</td><td class="hide-sm">${utc(r.created_at)}</td><td class="num">${pctBp(r.p24)}</td><td>${badge(r, 24)}</td><td class="num">${pctBp(r.p72)}</td><td>${badge(r, 72)}</td></tr>`,
+    )
+    .join("")}</tbody></table>`;
+}
+
+const radius = (n) => Math.max(4, Math.min(18, 3 + Math.sqrt(n) * 1.6));
+
+function chart(bins, ghost, h) {
+  const pts = bins.filter((b) => b.n);
+  const gh = (ghost ?? []).filter((b) => b.n && b.meanForecast !== null);
+  const maxV = Math.max(0.2, ...pts.map((b) => Math.max(b.mean, b.hi)), ...gh.map((b) => Math.max(b.meanForecast, b.observed)));
+  const top = Math.min(1, Math.ceil(maxV * 10) / 10);
+  const step = top <= 0.3 ? 0.05 : 0.1;
+  const [Wd, Ht, L, R, T, B] = [560, 460, 58, 18, 14, 50];
+  const x = (v) => (L + (v / top) * (Wd - L - R)).toFixed(1);
+  const y = (v) => (Ht - B - (v / top) * (Ht - T - B)).toFixed(1);
+  const ticks = [];
+  for (let v = 0; v <= top + 1e-9; v += step) ticks.push(v);
+  const tick = (v) => `${Math.round(v * 100)}%`;
+  return `<svg viewBox="0 0 ${Wd} ${Ht}" class="chart" role="img" aria-label="Calibration chart: forecast chance against the share of pools still trading at ${h} hours">
+    ${ticks
+      .map(
+        (v) => `<line x1="${x(v)}" y1="${y(0)}" x2="${x(v)}" y2="${y(top)}" class="grid"/><line x1="${x(0)}" y1="${y(v)}" x2="${x(top)}" y2="${y(v)}" class="grid"/>
+        <text x="${x(v)}" y="${Ht - B + 18}" class="tick" text-anchor="middle">${tick(v)}</text><text x="${L - 8}" y="${Number(y(v)) + 4}" class="tick" text-anchor="end">${tick(v)}</text>`,
+      )
+      .join("")}
+    <line x1="${x(0)}" y1="${y(0)}" x2="${x(top)}" y2="${y(top)}" class="diag"/>
+    <text x="${(L + Wd - R) / 2}" y="${Ht - 10}" class="axis" text-anchor="middle">Forecast chance of still trading at ${h} hours</text>
+    <text transform="translate(16 ${(T + Ht - B) / 2}) rotate(-90)" class="axis" text-anchor="middle">Share that was still trading</text>
+    ${gh
+      .map(
+        (b) =>
+          `<circle cx="${x(b.meanForecast)}" cy="${y(b.observed)}" r="${radius(b.n)}" class="ghost"><title>Backfill: ${b.n} pools, average forecast ${pctF(b.meanForecast)}, ${pctF(b.observed)} still trading</title></circle>`,
+      )
+      .join("")}
+    ${pts
+      .map(
+        (b) =>
+          `<a href="#/bin/${h}/${b.k}"><line x1="${x(b.mean)}" y1="${y(b.lo)}" x2="${x(b.mean)}" y2="${y(b.hi)}" class="err"/><circle cx="${x(b.mean)}" cy="${y(b.observed)}" r="${radius(b.n)}" class="dot"><title>${b.n} forecasts averaging ${pctF(b.mean)}; ${b.alive} still trading (${pctF(b.observed)})</title></circle></a>`,
+      )
+      .join("")}
+  </svg>`;
+}
+
+async function scoreboard() {
+  const s = await get("summary.json");
+  const pools = Object.values(s.pools ?? {}).reduce((a, b) => a + b, 0);
+  view.innerHTML = `
+  <section class="hero">
+    <h1>Will a new Solana pool still be trading tomorrow?</h1>
+    <p class="lede">Every hour, The Actuary prices the odds that each new pool it tracks is still trading 24 and 72 hours after launch. It writes each batch of forecasts to Solana before anyone can know the answer, then records what happened. The chart shows how often its forecasts came true.</p>
+  </section>
+  <div class="grid2">
+    <section class="card">
+      <div class="chart-head"><h2>Calibration</h2><div class="toggle">${[24, 72].map((h) => `<button data-h="${h}">${h} hours</button>`).join(" ")}</div></div>
+      <div id="chart"></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Live forecasts (bar: 90% range)</span><span><i style="border:2px solid var(--ghost)"></i>Backfill check before launch</span><span>Dashed: perfect calibration</span></div>
+      <p id="chart-note" class="small muted"></p>
+    </section>
+    <section>
+      <div class="stats">
+        <div class="stat"><b>${s.forecasts.toLocaleString("en")}</b><span>forecasts committed on chain</span></div>
+        <div class="stat"><b>${s.batches.toLocaleString("en")}</b><span>hourly batches</span></div>
+        <div class="stat"><b>${pools.toLocaleString("en")}</b><span>pools tracked since 2 Dec</span></div>
+        <div class="stat"><b>${(s.brier[24].n ?? 0).toLocaleString("en")}</b><span>forecasts resolved at 24 h</span></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h2>Latest commit</h2>
+        ${
+          s.last_batch
+            ? `<p>Batch <a href="#/batch/${s.last_batch.batch_id}">#${s.last_batch.batch_id}</a>: ${s.last_batch.count} forecasts, committed ${ago(s.last_batch.committed_at)} (${ext(explorer("tx", s.last_batch.sig, s.cluster), "transaction")}).</p>`
+            : '<p class="muted">No batch yet.</p>'
+        }
+        <p class="small muted">Next commit about ${utc(s.next_commit_at)}. Model <a href="#/method">${esc(s.model?.name)}</a>, hash <span class="mono">${esc(s.model?.hash.slice(0, 12))}…</span></p>
+      </div>
+    </section>
+  </div>
+  <section class="card"><h2>Latest forecasts</h2>${forecastTable(s.recent)}</section>`;
+  const draw = (h) => {
+    view.querySelectorAll("[data-h]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.h) === h)));
+    view.querySelector("#chart").innerHTML = chart(s.calibration[h], s.backfill?.[`h${h}`]?.calibration, h);
+    const br = s.brier[h];
+    view.querySelector("#chart-note").innerHTML = br.n
+      ? `${br.n.toLocaleString("en")} forecasts resolved; ${br.alive} of those pools were still trading. Brier score ${br.model.toFixed(4)}, against ${br.base_rate.toFixed(4)} for always forecasting the backfill base rate of ${pctBp(br.base_rate_bp)}; lower is better. Click a dot to see its forecasts.`
+      : `No ${h}-hour outcomes yet; the first land about ${utc(s.first_outcome_at + (h - 24) * 3600)}. Until then the hollow circles show how the model did on pools from before launch.`;
+  };
+  view.querySelectorAll("[data-h]").forEach((b) => b.addEventListener("click", () => draw(Number(b.dataset.h))));
+  draw(24);
+}
+
+async function batchesView() {
+  const l = await get("ledger.json");
+  view.innerHTML = `<h1>Batches</h1>
+  <p class="lede">Each hour the agent commits one batch: the Merkle root of that hour's forecasts, written to its ledger on Solana ${esc(l.cluster)}. Ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}.</p>
+  <section class="card"><table><thead><tr><th>Batch</th><th>Committed</th><th class="num">Forecasts</th><th>Outcomes recorded</th><th>Transaction</th></tr></thead><tbody>${[...l.batches]
+    .reverse()
+    .map(
+      (b) =>
+        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a></td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
+    )
+    .join("")}</tbody></table></section>`;
+}
+
+async function runVerify(b, l, i) {
+  const btn = view.querySelector("#verify");
+  const out = view.querySelector("#result");
+  btn.disabled = true;
+  btn.textContent = "Checking against Solana…";
+  try {
+    const { checks, levels } = await verifyBatch(b, await get(`models/${b.model_hash}.json`), l.rpc);
+    let html = `<ul class="checks">${checks.map((c) => `<li class="${c.ok ? "" : "fail"}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
+    if (i !== null) {
+      const proof = proofFor(levels, i).map(hex);
+      html += `<p class="small">Merkle proof for this forecast, leaf ${i + 1} of ${b.leaves.length}: leaf hash <span class="mono">${hex(levels[0][i])}</span>, then ${proof.length} sibling hashes up to the root.</p><ol class="small mono proof">${proof.map((p) => `<li>${p}</li>`).join("")}</ol>`;
+    }
+    out.innerHTML = html + `<p class="small muted">This page read the batch account from ${esc(l.rpc)} and recomputed every hash and every forecast in your browser.</p>`;
+    btn.textContent = checks.every((c) => c.ok) ? "All checks pass" : "Some checks failed";
+  } catch (e) {
+    out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    btn.textContent = "Try again";
+    btn.disabled = false;
+  }
+}
+
+async function batchView(id) {
+  const [l, b, rows] = await Promise.all([get("ledger.json"), get(`batches/${id}.json`), get(`forecasts/${id}.json`)]);
+  const res = Object.entries(b.resolutions ?? {});
+  view.innerHTML = `<p class="small"><a href="#/batches">← Batches</a></p><h1>Batch #${id}</h1>
+  <section class="card"><dl class="kv">
+    <dt>Committed</dt><dd>${utc(b.committed_at)}, slot ${b.committed_slot.toLocaleString("en")} (${ext(explorer("tx", b.sig, l.cluster), "transaction")})</dd>
+    <dt>Forecasts</dt><dd>${b.count}, made ${utc(b.window_start)}${b.window_end !== b.window_start ? ` to ${utc(b.window_end)}` : ""}</dd>
+    <dt>Merkle root</dt><dd class="mono">${b.root}</dd>
+    <dt>Batch account</dt><dd>${ext(explorer("address", b.address, l.cluster), b.address, "mono")}</dd>
+    <dt>Model hash</dt><dd class="mono">${b.model_hash}</dd>
+    ${res
+      .map(
+        ([h, r]) =>
+          `<dt>${h}-hour outcomes</dt><dd>${r.resolved} resolved, ${r.survived} still trading, Brier ${(r.brier_e6 / 1e6).toFixed(4)}, recorded ${utc(r.resolved_at)} (${ext(explorer("tx", r.sig, l.cluster), "transaction")})</dd>`,
+      )
+      .join("")}
+  </dl>
+  <p><button class="primary" id="verify">Verify this batch in your browser</button></p><div id="result"></div></section>
+  <section class="card"><h2>Forecasts in this batch</h2>${forecastTable(rows.map((r) => ({ ...r, batch: id })))}</section>`;
+  view.querySelector("#verify").addEventListener("click", () => runVerify(b, l, null));
+}
+
+function checksTable(r) {
+  const cps = ["h1", "h6", "h24", "h48", "h72"].filter((c) => r.checks?.[c]);
+  if (!cps.length) return '<p class="muted">No checks yet.</p>';
+  return `<table><thead><tr><th>Check</th><th>Taken</th><th class="num">Trades in the hour before</th></tr></thead><tbody>${cps
+    .map((c) => {
+      const k = r.checks[c];
+      const d = r.checks[`${c}_dest`];
+      const moved = d && d.status === "ok" ? ` <span class="small muted">+ ${d.trades} in the pool it migrated to</span>` : "";
+      return `<tr><td>Hour ${c.slice(1)}</td><td>${utc(k.at)}</td><td class="num">${k.status === "ok" ? k.trades : esc(k.status)}${moved}</td></tr>`;
+    })
+    .join("")}</tbody></table>`;
+}
+
+async function forecastView(batchId, i) {
+  const [l, b, rows] = await Promise.all([get("ledger.json"), get(`batches/${batchId}.json`), get(`forecasts/${batchId}.json`)]);
+  const r = rows.find((x) => x.i === i);
+  if (!r) throw new Error("Not found.");
+  const lead = r.created_at + 23 * 3600 - b.committed_at;
+  const inp = r.inputs;
+  view.innerHTML = `<p class="small"><a href="#/batch/${batchId}">← Batch #${batchId}</a></p>
+  <h1>${label(r)} <span class="muted" style="font-weight:400">${esc(r.name ?? "")}</span></h1>
+  <p class="lede">${esc(r.dex)} pool launched ${utc(r.created_at)}. ${r.cohort === "active1h" ? "Sampled at about one hour old, because it was still trading." : "Sampled at launch."}</p>
+  <div class="big">
+    <div><span class="muted">Chance it is still trading 24 hours after launch</span><b>${pctBp(r.p24)}</b>${badge(r, 24)}${outcomeText(r, 24)}</div>
+    <div><span class="muted">… and 72 hours after launch</span><b>${pctBp(r.p72)}</b>${badge(r, 72)}${outcomeText(r, 72)}</div>
+  </div>
+  <div class="grid2">
+    <section class="card"><h2>What the agent saw at hour one</h2>
+      <dl class="kv">
+        <dt>Snapshot</dt><dd>${utc(r.snapshot_at)}, ${Math.round((r.snapshot_at - r.created_at) / 60)} minutes after launch</dd>
+        <dt>Traded in the last 5, 15, 30 min</dt><dd>${yn(inp.traded_m5)}, ${yn(inp.traded_m15)}, ${yn(inp.traded_m30)}</dd>
+        <dt>Volume since launch</dt><dd>$${inp.vol_first_hour_usd.toLocaleString("en")}</dd>
+      </dl>
+      <h2 style="margin-top:18px">Checks since</h2>${checksTable(r)}
+    </section>
+    <section class="card"><h2>Proof</h2>
+      <p>Forecast made ${utc(r.forecast_at)} and committed in batch #${batchId} at ${utc(b.committed_at)} (${ext(explorer("tx", b.sig, l.cluster), "transaction")}), ${(lead / 3600).toFixed(1)} hours before the 24-hour outcome window opened. The committed record:</p>
+      <p class="small mono proof">${esc(b.leaves[i])}</p>
+      <p><button class="primary" id="verify">Verify in your browser</button></p><div id="result"></div>
+    </section>
+  </div>
+  <p class="small">${ext(`https://www.geckoterminal.com/solana/pools/${r.pool}`, "Pool on GeckoTerminal")} · ${ext(explorer("address", r.mint, "mainnet-beta"), "Token on Solana Explorer")}</p>`;
+  view.querySelector("#verify").addEventListener("click", () => runVerify(b, l, i));
+}
+
+async function binView(h, k) {
+  const [s, members] = await Promise.all([get("summary.json"), get(`bins/${h}-${k}.json`)]);
+  const b = s.calibration[h][k];
+  view.innerHTML = `<p class="small"><a href="#/">← Scoreboard</a></p>
+  <h1>Forecasts of ${pctBp(b.lo_bp)} to ${pctBp(Math.min(b.hi_bp, 10000))} at ${h} hours</h1>
+  <p class="lede">${b.n} resolved forecasts averaged ${pctF(b.mean ?? 0)}; ${b.alive ?? 0} of those pools (${pctF(b.observed ?? 0)}) were still trading at ${h} hours.</p>
+  <section class="card"><table><thead><tr><th>Token</th><th class="num">Forecast</th><th>Outcome</th></tr></thead><tbody>${[...members]
+    .sort((a, c) => c[3] - a[3])
+    .map(
+      ([batch, i, symbol, p, alive]) =>
+        `<tr><td><a href="#/forecast/${batch}/${i}">${esc(symbol || `batch ${batch}, forecast ${i + 1}`)}</a></td><td class="num">${pctBp(p)}</td><td>${alive ? '<span class="badge alive">still trading</span>' : '<span class="badge dead">stopped</span>'}</td></tr>`,
+    )
+    .join("")}</tbody></table></section>`;
+}
+
+async function findView(q) {
+  const hits = q ? await get(`index/${q.charCodeAt(0)}.json`).then((m) => m[q] ?? [], () => []) : [];
+  if (hits.length === 1) return location.replace(`#/forecast/${hits[0][0]}/${hits[0][1]}`);
+  view.innerHTML = hits.length
+    ? `<h1>${hits.length} forecasts</h1><section class="card"><ul>${hits.map(([b, i]) => `<li><a href="#/forecast/${b}/${i}">Batch #${b}, forecast ${i + 1}</a></li>`).join("")}</ul></section>`
+    : `<h1>No forecast for that address</h1><p class="lede">The Actuary forecasts only the pools it samples: the newest pools at launch, and pools still trading at about one hour old. Search by token mint or pool address.</p>`;
+}
+
+async function methodView() {
+  const [s, l] = await Promise.all([get("summary.json"), get("ledger.json")]);
+  const m = await get(`models/${s.model.hash}.json`);
+  const t24 = m.horizons.h24.trainedOn;
+  view.innerHTML = `<h1>Method</h1>
+  <section class="card"><h2>What is forecast</h2><p>${esc(m.outcome)}</p></section>
+  <section class="card"><h2>Which pools</h2><p>Two samples of new Solana pools from CoinGecko's on-chain data, taken every 20 minutes: the 40 newest pools, sampled at launch, and pools 60 to 72 minutes old that traded in the last 30 minutes, sampled while still trading. Each pool gets one forecast, made from a snapshot taken about an hour after launch.</p></section>
+  <section class="card"><h2>Inputs and model</h2><p>${esc(m.inputs)}</p>
+    <table><thead><tr><th>Feature</th><th class="num">24-hour weight</th><th class="num">72-hour weight</th></tr></thead><tbody>${m.features
+      .map((f, j) => `<tr><td class="mono">${esc(f)}</td><td class="num">${(m.horizons.h24.coefE6[j] / 1e6).toFixed(3)}</td><td class="num">${(m.horizons.h72.coefE6[j] / 1e6).toFixed(3)}</td></tr>`)
+      .join("")}</tbody></table>
+    <p class="small muted">${esc(m.name)}, fitted ${esc(m.createdAt)} on ${esc(t24.source)}: ${t24.n} pools, ${t24.alive} still trading at 24 hours. Cross-validated Brier ${(t24.cvBrierE6 / 1e6).toFixed(4)} against ${(t24.baseRateBrierE6 / 1e6).toFixed(4)} for the base rate. For 72 hours, ${esc(m.horizons.h72.trainedOn.method)}.</p>
+  </section>
+  <section class="card"><h2>How the record is kept</h2>
+    <p>Every hour the agent hashes each forecast (pool, mint, launch time, snapshot time, inputs, both probabilities and the model hash) into a Merkle tree and commits the root, the count and the forecast window to its ledger on Solana ${esc(l.cluster)}. The program stamps each commit with the cluster clock and refuses a window that ends in the future. Once 24 and 72 hours have passed, it commits the root of the outcomes, the number resolved, the number still trading and the Brier score, once per horizon.</p>
+    <p>Program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}, ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, model registered in ${ext(explorer("tx", l.models[0]?.sig, l.cluster), "this transaction")}. To check everything yourself, press Verify on any batch, or run <code>npm run export && npm run verify</code> in the repository.</p>
+  </section>
+  <section class="card"><h2>Limits</h2><ul>
+    <li>"Still trading" means at least one trade in the hour before the check. A single bot trade counts.</li>
+    <li>All market data comes from CoinGecko's on-chain endpoints. A pool CoinGecko stops returning, or a check the collector missed, is left unresolved and kept out of the score.</li>
+    <li>The record is on devnet: it proves when each forecast was committed, not that money was at stake.</li>
+    <li>${esc(m.name)} learned from ${t24.alive} surviving pools at 24 hours and ${m.horizons.h72.trainedOn.alive} at 72 hours, so treat its 72-hour odds as rough.</li>
+  </ul></section>`;
+}
+
+async function route() {
+  const [, page, ...args] = (location.hash || "#/").split("/");
+  try {
+    if (!page) await scoreboard();
+    else if (page === "batches") await batchesView();
+    else if (page === "batch") await batchView(Number(args[0]));
+    else if (page === "forecast") await forecastView(Number(args[0]), Number(args[1]));
+    else if (page === "bin") await binView(Number(args[0]), Number(args[1]));
+    else if (page === "find") await findView(decodeURIComponent(args.join("/")));
+    else if (page === "method") await methodView();
+    else view.innerHTML = '<p>Not found.</p>';
+  } catch (e) {
+    view.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+  }
+  window.scrollTo(0, 0);
+}
+
+addEventListener("hashchange", route);
+document.getElementById("search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = String(new FormData(e.target).get("q") ?? "").trim();
+  if (q) location.hash = `#/find/${encodeURIComponent(q)}`;
+});
+route();

@@ -1,0 +1,13 @@
+[Unit]
+Description=The Actuary public site (static files and exported data), on 127.0.0.1:8787
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/hackathons/longtail/actuary
+ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning scripts/serve.ts
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

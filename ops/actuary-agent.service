@@ -8,6 +8,7 @@ Type=oneshot
 WorkingDirectory=%h/hackathons/longtail/actuary
 EnvironmentFile=%h/hackathons/longtail/actuary/.env.local
 ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning src/agent.ts tick
+ExecStopPost=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning scripts/export-public.ts
 StandardOutput=append:%h/hackathons/longtail/actuary/data/agent.log
 StandardError=append:%h/hackathons/longtail/actuary/data/agent.log
 TimeoutStartSec=15min

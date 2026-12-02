@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { config } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { FEATURES, inputsFromCandles, modelHash, sigmoid, vector, type Model } from "../src/model.ts";
@@ -170,10 +170,11 @@ const model: Model = {
   inputs: INPUTS,
   createdAt: new Date().toISOString().slice(0, 16) + "Z",
 };
+const modelFile = new URL(`../models/${model.name}.json`, import.meta.url);
+if (existsSync(modelFile)) throw new Error(`${model.name} already exists and its hash may be registered on chain; give a new model a new name`);
 mkdirSync(new URL("../models", import.meta.url), { recursive: true });
-writeFileSync(new URL(`../models/${model.name}.json`, import.meta.url), JSON.stringify(model, null, 2) + "\n");
-console.log(
-  JSON.stringify(
+writeFileSync(modelFile, JSON.stringify(model, null, 2) + "\n");
+const report = JSON.stringify(
     {
       hash: modelHash(model),
       h24: { n: d24.y.length, alive: model.horizons.h24.trainedOn.alive, followed: d24.followed, lambda: best.lambda, cvBrier: +best.cv.brier.toFixed(5), baseBrier: +base24.toFixed(5), cvAuc: +best.cv.auc.toFixed(3), coef: Object.fromEntries(FEATURES.map((n, i) => [n, +coef24[i].toFixed(3)])), calibration: calibration(best.cv.pred, d24.y) },
@@ -181,5 +182,6 @@ console.log(
     },
     null,
     1,
-  ),
-);
+  );
+writeFileSync(new URL(`../models/${model.name}.report.json`, import.meta.url), report + "\n");
+console.log(report);
