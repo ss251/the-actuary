@@ -34,7 +34,7 @@ export const config = {
   },
   activeScan: {
     everySec: 20 * 60,
-    pages: 12,
+    pages: 10,
     targetAgeSec: 61 * 60,
     minAgeSec: 60 * 60,
     maxAgeSec: 72 * 60,
@@ -49,5 +49,6 @@ export const config = {
   budget: {
     softDailyCalls: 4500,
     hardDailyCalls: 6000,
+    tokenInfoSample: 0.5,
   },
 };

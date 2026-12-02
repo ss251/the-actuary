@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { config, type Checkpoint } from "./config.ts";
 import { openDb, tx } from "./db.ts";
 import { CoinGecko, HttpError } from "./cg.ts";
+import { sha256 } from "./merkle.ts";
 
 const NET = config.network;
 const MAJORS = new Set([
@@ -202,6 +203,9 @@ async function fetchSource(cp: Checkpoint, source: string, rows: Due[], t: numbe
   const quiet = rows.filter((r: any) => !r.data || tradesIn(JSON.parse(r.data).attributes, "m30") === 0);
   if (quiet.length) store(cp, source, quiet, t, () => null, "skipped_inactive");
   rows = rows.filter((r) => !quiet.includes(r));
+  const unsampled = rows.filter((r) => sha256(r.pool)[0] >= 256 * config.budget.tokenInfoSample);
+  if (unsampled.length) store(cp, source, unsampled, t, () => null, "skipped_sample");
+  rows = rows.filter((r) => !unsampled.includes(r));
   const found = new Map<string, any>();
   for (const mint of new Set(rows.map((r) => r.mint))) {
     try {
