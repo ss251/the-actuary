@@ -59,7 +59,6 @@ export type BatchAccount = {
 };
 
 function decodeBatch(address: PublicKey, d: Buffer): BatchAccount {
-  if (!d.subarray(0, 8).equals(Buffer.from(DISC.batch))) throw new Error("not a Batch account");
   const res = (o: number): Resolution => ({
     outcomesRoot: Buffer.from(d.subarray(o, o + 32)),
     resolved: d.readUInt32LE(o + 32),
@@ -104,10 +103,17 @@ export class Chain {
     return PublicKey.findProgramAddressSync([Buffer.from("batch"), this.ledger.toBuffer(), u64(id)], PROGRAM_ID)[0];
   }
 
+  // An address counts as holding one of the program's accounts only when the program owns it and it starts with that
+  // account's discriminator. Anyone can send lamports to a PDA before the program creates it; that leaves a
+  // system-owned account there, which the program's init still accepts, so it is treated as absent.
+  private async programAccount(address: PublicKey, discriminator: number[]): Promise<Buffer | null> {
+    const acc = await this.conn.getAccountInfo(address);
+    return acc && acc.owner.equals(PROGRAM_ID) && acc.data.subarray(0, 8).equals(Buffer.from(discriminator)) ? acc.data : null;
+  }
+
   async getLedger(): Promise<{ batchCount: number; modelCount: number } | null> {
-    const acc = await this.conn.getAccountInfo(this.ledger);
-    if (!acc) return null;
-    return { batchCount: Number(acc.data.readBigUInt64LE(40)), modelCount: acc.data.readUInt32LE(48) };
+    const d = await this.programAccount(this.ledger, DISC.ledger);
+    return d ? { batchCount: Number(d.readBigUInt64LE(40)), modelCount: d.readUInt32LE(48) } : null;
   }
 
   async clockNow(): Promise<number> {
@@ -117,13 +123,13 @@ export class Chain {
   }
 
   async modelRegistered(hash: Buffer): Promise<boolean> {
-    return (await this.conn.getAccountInfo(this.modelPda(hash))) !== null;
+    return (await this.programAccount(this.modelPda(hash), DISC.model)) !== null;
   }
 
   async getBatch(id: number): Promise<BatchAccount | null> {
     const address = this.batchPda(id);
-    const acc = await this.conn.getAccountInfo(address);
-    return acc ? decodeBatch(address, acc.data) : null;
+    const d = await this.programAccount(address, DISC.batch);
+    return d ? decodeBatch(address, d) : null;
   }
 
   private async send(ix: TransactionInstruction): Promise<string> {
