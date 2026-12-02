@@ -21,6 +21,7 @@ if (!RPC[CLUSTER]) throw new Error(`unknown ACTUARY_CLUSTER ${CLUSTER}`);
 export const config = {
   cluster: CLUSTER,
   rpcUrl: process.env.ACTUARY_RPC_URL ?? RPC[CLUSTER],
+  mainnetRpcUrl: process.env.ACTUARY_MAINNET_RPC_URL ?? RPC["mainnet-beta"],
   programId: "DXdJ14iAQM3daXhY5wLKGsTvsYxPi97kXKoPZsoWiNob",
   authorityKeypair: process.env.ACTUARY_AUTHORITY ?? `${root}keys/authority.json`,
   authorityPubkey: "Enj5TKcvWtuSX4vaQTjqJT36JAv7UFBmVJjyf2Sc4S7r",

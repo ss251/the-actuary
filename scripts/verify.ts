@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs";
-import { DEVNET_RPC, verifyBatch, verifyRecord } from "../site/actuary-verify.js";
+import { DEVNET_RPC, MAINNET_RPC, verifyBatch, verifyRecord } from "../site/actuary-verify.js";
 
-// npm run verify -- [all | <batch number>] [--rpc <url>] [--data <directory or URL>]
-// Checks the published record against Solana. The RPC defaults to public devnet and the data to this repository's
-// site/data/; pass the site's data/ URL to check what the site serves.
+// npm run verify -- [all | <batch number>] [--rpc <url>] [--mainnet-rpc <url>] [--data <directory or URL>]
+// Checks the published record against Solana: the ledger on devnet, and every pool's creation transaction on mainnet.
+// The RPCs default to the public devnet and mainnet endpoints and the data to this repository's site/data/; pass the
+// site's data/ URL to check what the site serves.
 const args = process.argv.slice(2);
 const option = (name: string) => {
   const i = args.indexOf(`--${name}`);
   return i < 0 ? undefined : args.splice(i, 2)[1];
 };
 const rpc = option("rpc") ?? DEVNET_RPC;
+const mainnetRpc = option("mainnet-rpc") ?? MAINNET_RPC;
 const dataArg = option("data");
 const base = dataArg ? new URL(dataArg.endsWith("/") ? dataArg : `${dataArg}/`, `file://${process.cwd()}/`) : new URL("../site/data/", import.meta.url);
 const read = async (path: string) => {
@@ -20,12 +22,12 @@ const read = async (path: string) => {
   return r.json();
 };
 const line = (c: any) => `  ${c.ok === null ? "note" : c.ok ? "ok  " : "FAIL"} ${c.name}${c.detail ? ` (${c.detail})` : ""}`;
-console.log(`Checking ${base.href} against ${rpc}`);
+console.log(`Checking ${base.href} against ${rpc} and ${mainnetRpc}`);
 const target = args[0] ?? "all";
 let checks: any[];
 if (target !== "all") {
   const file = await read(`batches/${Number(target)}.json`);
-  checks = (await verifyBatch(file, await read(`models/${file.model_hash}.json`), { rpc })).checks;
+  checks = (await verifyBatch(file, await read(`models/${file.model_hash}.json`), { rpc, mainnetRpc })).checks;
 } else {
   const ledger = await read("ledger.json").catch(() => ({ batches: [] }));
   checks = (
@@ -35,6 +37,7 @@ if (target !== "all") {
       listed: ledger.batches.map((b: any) => b.batch_id),
       summary: await read("summary.json").catch(() => null),
       rpc,
+      mainnetRpc,
       onBatch: (b: any) => {
         const bad = b.checks.filter((c: any) => c.ok === false);
         console.log(`batch ${b.id}: ${bad.length ? `${bad.length} checks fail` : "all checks pass"}`);

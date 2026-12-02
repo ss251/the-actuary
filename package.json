@@ -8,6 +8,7 @@
   "scripts": {
     "collector": "node --disable-warning=ExperimentalWarning src/collector.ts",
     "agent": "node --disable-warning=ExperimentalWarning src/agent.ts tick",
+    "creations": "node --disable-warning=ExperimentalWarning src/creations.ts",
     "status": "node --disable-warning=ExperimentalWarning src/status.ts",
     "backfill": "node --disable-warning=ExperimentalWarning scripts/backfill-baserates.ts",
     "fit": "node --disable-warning=ExperimentalWarning scripts/fit-v0.ts",

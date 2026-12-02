@@ -59,8 +59,9 @@ async function ensureOnChain(chain: Chain) {
 function makeForecasts(now: number): number {
   const rows = db
     .prepare(
-      `SELECT p.pool, p.mint, p.dex, p.created_at, s.taken_at, s.due_at, s.data FROM pools p
+      `SELECT p.pool, p.mint, p.dex, c.block_time AS created_at, c.sig AS created_sig, s.taken_at, s.due_at, s.data FROM pools p
        JOIN snapshots s ON s.pool = p.pool AND s.checkpoint = 'h1' AND s.source = 'pools_multi' AND s.status = 'ok'
+       JOIN creations c ON c.pool = p.pool AND c.status = 'ok'
        WHERE NOT EXISTS (SELECT 1 FROM forecasts f WHERE f.pool = p.pool) AND s.taken_at - s.due_at <= ?`,
     )
     .all(MAX_SNAPSHOT_LAG) as any[];
@@ -73,11 +74,12 @@ function makeForecasts(now: number): number {
       const p24 = toBasisPoints(predict(model, "h24", inputs));
       const p72 = Math.min(p24, toBasisPoints(predict(model, "h72", inputs)));
       const leaf = {
-        v: 1,
+        v: 2,
         pool: r.pool,
         mint: r.mint,
         dex: r.dex ?? "other",
         created_at: r.created_at,
+        created_sig: r.created_sig,
         snapshot_at: r.taken_at,
         forecast_at: now,
         p24_bp: p24,
@@ -174,7 +176,7 @@ async function resolveDue(chain: Chain, now: number) {
       )
       .all(config.cluster, h * 3600, now, h) as any[];
     for (const b of due) {
-      const fs = db.prepare("SELECT pool, p24_bp, p72_bp FROM forecasts WHERE batch_id = ? ORDER BY leaf_index").all(b.batch_id) as any[];
+      const fs = db.prepare("SELECT pool, created_at, p24_bp, p72_bp FROM forecasts WHERE batch_id = ? ORDER BY leaf_index").all(b.batch_id) as any[];
       const outs = fs.map((f) => ({ f, o: outcomeOf(f.pool, h) }));
       const waiting = outs.filter((x) => !x.o).length;
       if (waiting && now < b.committed_at + h * 3600 + GIVE_UP_AFTER) {
@@ -182,7 +184,8 @@ async function resolveDue(chain: Chain, now: number) {
         continue;
       }
       const records = outs.map(({ f, o }) => {
-        const out = o ?? { status: "unresolved", checkedAt: null, evidence: { reason: "never checked" } };
+        let out = o ?? { status: "unresolved", checkedAt: null, evidence: { reason: "never checked" } };
+        if (out.status !== "unresolved" && out.checkedAt! < f.created_at + h * 3600) out = { status: "unresolved", checkedAt: out.checkedAt, evidence: { reason: "checked before the horizon" } };
         return { out, leaf: { v: 2, pool: f.pool, horizon: h, status: out.status, checked_at: out.checkedAt, evidence: out.evidence } };
       });
       const { resolved, survived, brierE6 } = scoreOutcomes(records.map((r) => r.leaf), new Map(fs.map((f) => [f.pool, f])), h);

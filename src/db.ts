@@ -71,6 +71,16 @@ export function openDb(path: string): DatabaseSync {
       k TEXT PRIMARY KEY,
       v TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS creations (
+      pool TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      sig TEXT,
+      slot INTEGER,
+      block_time INTEGER,
+      tries INTEGER NOT NULL DEFAULT 0,
+      checked_at INTEGER NOT NULL
+    );
   `);
   const poolCols = (db.prepare("PRAGMA table_info(pools)").all() as { name: string }[]).map((c) => c.name);
   if (!poolCols.includes("cohort")) db.exec("ALTER TABLE pools ADD COLUMN cohort TEXT NOT NULL DEFAULT 'birth'");

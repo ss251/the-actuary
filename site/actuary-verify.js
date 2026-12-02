@@ -10,6 +10,7 @@ export const PINNED = {
   ledger: "r71NkzWNp68nKF1YCt5ja4WoHcub9tgmhqmsYy7QYUj",
 };
 export const DEVNET_RPC = "https://api.devnet.solana.com";
+export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 export const HORIZONS = [24, 72];
 export const EDGES_BP = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111";
@@ -180,14 +181,46 @@ export const batchAddress = (id, anchors = PINNED) => findPda([enc.encode("batch
 async function rpc(url, method, params) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-    if (r.status === 429 && attempt < 6) {
+    const j = await r.json().catch(() => null);
+    if ((r.status === 429 || /too many requests/i.test(j?.error?.message ?? "")) && attempt < 6) {
       await new Promise((ok) => setTimeout(ok, 500 * 2 ** attempt));
       continue;
     }
-    const j = await r.json();
+    if (!j) throw new Error(`${method}: HTTP ${r.status}`);
     if (j.error) throw new Error(`${method}: ${j.error.message}`);
     return j.result;
   }
+}
+
+async function each(items, width, fn) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
+function pick(items, k) {
+  const a = [...items];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, k);
+}
+
+// Reads a leaf's created_sig from mainnet and returns why it does not back the leaf's launch time, or null when it
+// does: the transaction succeeded, took the pool account from no balance to a balance (it created the account), and
+// its block time is the leaf's created_at.
+export async function launchProblem(rpcUrl, leaf) {
+  if (typeof leaf.created_sig !== "string") return "the leaf names no creation transaction";
+  const t = await rpc(rpcUrl, "getTransaction", [leaf.created_sig, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
+  if (!t) return "no such transaction on mainnet";
+  if (t.meta?.err) return "the transaction failed";
+  const keys = [...t.transaction.message.accountKeys, ...(t.meta?.loadedAddresses?.writable ?? []), ...(t.meta?.loadedAddresses?.readonly ?? [])];
+  const i = keys.indexOf(leaf.pool);
+  if (i < 0 || t.meta.preBalances[i] !== 0 || !(t.meta.postBalances[i] > 0)) return "the transaction did not create the pool account";
+  if (t.blockTime !== leaf.created_at) return `the pool was created at ${t.blockTime}, not ${leaf.created_at}`;
+  return null;
 }
 
 export async function getAccount(rpcUrl, address, dataSlice) {
@@ -293,9 +326,10 @@ export function scoreEntries(file, h) {
 // Checks one published batch file against the chain: the file names the pinned program and ledger, its leaves are
 // canonical and hash to the root in the Batch account derived from the ledger and batch number, the program has not
 // been redeployed since the commit and the commit transaction carries the same root, every forecast follows from its
-// inputs under the committed model and falls inside the committed window, and every recorded outcome follows from
-// one outcome record per forecast.
-export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, anchors = PINNED, program = null } = {}) {
+// inputs under the committed model and falls inside the committed window, every launch time is the block time of the
+// pool's creation transaction on mainnet (all of them, or `launches` picked at random), and every recorded outcome
+// follows from one outcome record per forecast.
+export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", onLaunch = () => {}, anchors = PINNED, program = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
   const note = (name, detail = "") => checks.push({ name, ok: null, detail });
@@ -342,9 +376,24 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, ancho
     outside.length === 0 && b.windowEnd <= b.committedAt && file.window_start === b.windowStart && file.window_end === b.windowEnd && file.committed_at === b.committedAt && file.committed_slot === b.committedSlot,
     outside.length ? `${outside.length} outside` : "",
   );
+  const unnamed = leaves.filter((l) => typeof l.created_sig !== "string").length;
+  const sampled = launches === "all" ? leaves : pick(leaves, launches);
+  const wrongLaunch = [];
+  let launchesRead = 0;
+  if (!unnamed)
+    await each(sampled, 2, async (l) => {
+      const why = await launchProblem(mainnetRpc, l);
+      if (why) wrongLaunch.push(`${l.pool}: ${why}`);
+      onLaunch(++launchesRead, sampled.length);
+    });
+  check(
+    launches === "all" ? "every launch time is the block time of the transaction that created the pool on mainnet" : `the launch times of ${sampled.length} pools picked at random match the transactions that created them on mainnet`,
+    !unnamed && wrongLaunch.length === 0,
+    unnamed ? `${unnamed} of ${leaves.length} leaves name no creation transaction` : wrongLaunch.length ? `${wrongLaunch.length} of ${sampled.length} do not: ${wrongLaunch.slice(0, 2).join("; ")}` : `${sampled.length} read from ${mainnetRpc}`,
+  );
   const earliest = Math.min(...leaves.map((l) => l.created_at));
   const lead = earliest + 23 * 3600 - b.committedAt;
-  check("committed before any 24-hour outcome window opened", lead > 0, `${(lead / 3600).toFixed(1)} h before the first window, by the launch times in the leaves`);
+  check("committed before any 24-hour outcome window opened", lead > 0, `${(lead / 3600).toFixed(1)} h before the first window`);
   const forecasts = new Map(leaves.map((l) => [l.pool, l]));
   for (const h of HORIZONS) {
     const onChain = b.resolutions[h];
@@ -379,9 +428,9 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, ancho
 }
 
 // Checks the whole record: the pinned ledger account, every batch number below its batch_count published and passing
-// verifyBatch, nothing listed beyond it, one forecast per pool across the ledger, and the published scoreboard
-// recomputed from the batches that pass.
-export async function verifyRecord({ loadBatch, loadModel, listed = [], summary = null, rpc: rpcUrl = DEVNET_RPC, anchors = PINNED, onBatch = () => {} }) {
+// verifyBatch (with `launches` passed through), nothing listed beyond it, one forecast per pool across the ledger, and
+// the published scoreboard recomputed from the batches that pass.
+export async function verifyRecord({ loadBatch, loadModel, listed = [], summary = null, rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", anchors = PINNED, onBatch = () => {} }) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
   check("the ledger address is derived from the pinned authority", (await ledgerAddress(anchors)) === anchors.ledger, anchors.ledger);
@@ -398,7 +447,7 @@ export async function verifyRecord({ loadBatch, loadModel, listed = [], summary 
     let result = { checks: [{ name: "the batch file is published", ok: false, detail: `batch ${id}` }] };
     if (file) {
       const model = await loadModel(file.model_hash).catch(() => null);
-      result = model ? await verifyBatch(file, model, { rpc: rpcUrl, anchors, program }) : { checks: [{ name: "the model file is published", ok: false, detail: file.model_hash }] };
+      result = model ? await verifyBatch(file, model, { rpc: rpcUrl, mainnetRpc, launches, anchors, program }) : { checks: [{ name: "the model file is published", ok: false, detail: file.model_hash }] };
       for (const s of file.leaves) {
         const pool = JSON.parse(s).pool;
         if (owner.has(pool)) repeats.push(owner.get(pool) === id ? `${pool} twice in batch ${id}` : `${pool} in batches ${owner.get(pool)} and ${id}`);

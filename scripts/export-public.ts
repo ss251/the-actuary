@@ -7,7 +7,8 @@ import { EDGES_BP, HORIZONS, programState, scoreboard, scoreEntries } from "../s
 // Writes everything the public site and the verifier need under site/data/: the ledger, each committed batch
 // with its leaves and resolutions, the registered models, display rows per batch, calibration bins and a search index.
 // The scoreboard is computed from the published outcome leaves of the batches committed since the program's last
-// deploy, with the verifier's own functions, so a reader's recomputation matches it exactly.
+// deploy whose every forecast names its pool's creation transaction, with the verifier's own functions, so a reader's
+// recomputation matches it exactly.
 
 const out = new URL("../site/data/", import.meta.url);
 for (const d of ["", "batches", "models", "forecasts", "bins", "index"]) mkdirSync(new URL(d, out), { recursive: true });
@@ -32,7 +33,7 @@ const outcomeLeaves = db.prepare(
   "SELECT o.leaf FROM outcomes o JOIN forecasts f ON f.pool = o.pool WHERE f.batch_id = ? AND o.horizon = ? AND o.leaf IS NOT NULL ORDER BY o.leaf_hash",
 );
 const rowsOf = db.prepare(
-  `SELECT f.pool, f.mint, f.dex, f.created_at, f.snapshot_at, f.forecast_at, f.p24_bp, f.p72_bp, f.leaf_index, f.inputs, p.name, p.symbol, p.cohort
+  `SELECT f.pool, f.mint, f.dex, f.created_at, f.snapshot_at, f.forecast_at, f.p24_bp, f.p72_bp, f.leaf_index, f.inputs, f.leaf, p.name, p.symbol, p.cohort
    FROM forecasts f JOIN pools p USING (pool) WHERE f.batch_id = ? ORDER BY f.leaf_index`,
 );
 const outcomesOf = db.prepare("SELECT o.pool, o.horizon, o.status, o.checked_at, o.evidence FROM outcomes o JOIN forecasts f USING (pool) WHERE f.batch_id = ?");
@@ -115,6 +116,7 @@ for (const b of batches) {
       dex: r.dex,
       cohort: r.cohort,
       created_at: r.created_at,
+      created_sig: JSON.parse(r.leaf).created_sig ?? null,
       snapshot_at: r.snapshot_at,
       forecast_at: r.forecast_at,
       p24: r.p24_bp,
@@ -140,7 +142,8 @@ const wilson = (k: number, n: number) => {
 };
 const calibration: Record<number, unknown[]> = {};
 const brier: Record<number, unknown> = {};
-const scored = files.filter((f) => f.committed_slot > program.deploySlot);
+const proven = new Set(files.filter((f) => f.leaves.every((l: string) => JSON.parse(l).created_sig)).map((f) => f.batch_id));
+const scored = files.filter((f) => f.committed_slot > program.deploySlot && proven.has(f.batch_id));
 for (const h of HORIZONS) {
   const s = scoreboard(scored.flatMap((f) => scoreEntries(f, h)));
   const members = scored.flatMap((f) =>
@@ -178,7 +181,7 @@ write("ledger.json", {
   ledger,
   program_deployed_slot: program.deploySlot,
   models: models.map((m) => ({ hash: m.hash, name: m.name, sig: m.sig, registered_at: m.registered_at })),
-  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, committed_slot: b.committed_slot, sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
+  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, committed_slot: b.committed_slot, launch_proofs: proven.has(b.batch_id), sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
   generated_at: now,
 });
 write("summary.json", {
