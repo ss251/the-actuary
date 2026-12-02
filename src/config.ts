@@ -10,8 +10,21 @@ export type Checkpoint = {
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
+const CLUSTER = process.env.ACTUARY_CLUSTER ?? "devnet";
+const RPC: Record<string, string> = {
+  devnet: "https://api.devnet.solana.com",
+  "mainnet-beta": "https://api.mainnet-beta.solana.com",
+  localnet: "http://127.0.0.1:8899",
+};
+if (!RPC[CLUSTER]) throw new Error(`unknown ACTUARY_CLUSTER ${CLUSTER}`);
+
 export const config = {
-  cluster: process.env.ACTUARY_CLUSTER ?? "devnet",
+  cluster: CLUSTER,
+  rpcUrl: process.env.ACTUARY_RPC_URL ?? RPC[CLUSTER],
+  programId: "DXdJ14iAQM3daXhY5wLKGsTvsYxPi97kXKoPZsoWiNob",
+  authorityKeypair: process.env.ACTUARY_AUTHORITY ?? `${root}keys/authority.json`,
+  authorityPubkey: "Enj5TKcvWtuSX4vaQTjqJT36JAv7UFBmVJjyf2Sc4S7r",
+  modelPath: process.env.ACTUARY_MODEL ?? `${root}models/current.json`,
   network: "solana",
   dbPath: process.env.ACTUARY_DB ?? `${root}data/actuary.db`,
   tickSec: 15,

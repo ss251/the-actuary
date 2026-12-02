@@ -38,6 +38,12 @@ const q = {
        AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.checkpoint = ? AND s.source = ?)
      ORDER BY p.created_at LIMIT ?`,
   ),
+  dueTokenInfo: db.prepare(
+    `SELECT p.pool, p.mint, p.created_at, m.data FROM pools p
+     JOIN snapshots m ON m.pool = p.pool AND m.checkpoint = ? AND m.source = 'pools_multi'
+     WHERE NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.checkpoint = ? AND s.source = 'token_info')
+     ORDER BY p.created_at LIMIT ?`,
+  ),
 };
 
 type Due = { pool: string; mint: string; created_at: number };
@@ -110,10 +116,27 @@ function store(cp: Checkpoint, source: string, rows: Due[], t: number, pick: (r:
   });
 }
 
+const tradesIn = (attributes: any, w: string) => {
+  const t = attributes?.transactions?.[w] ?? {};
+  return Number(t.buys ?? 0) + Number(t.sells ?? 0);
+};
+
 async function fetchSource(cp: Checkpoint, source: string, rows: Due[], t: number) {
   if (source === "pools_multi") {
     const found = await getMulti(`/onchain/networks/${NET}/pools/multi/`, rows.map((r) => r.pool), "pools_multi");
     store(cp, source, rows, t, (r) => found.get(r.pool));
+    const dests = new Map<string, string>();
+    for (const r of rows) {
+      const ld = found.get(r.pool)?.attributes?.launchpad_details;
+      if (ld?.completed && ld?.migrated_destination_pool_address) dests.set(r.pool, ld.migrated_destination_pool_address);
+    }
+    if (!dests.size) return;
+    try {
+      const dfound = await getMulti(`/onchain/networks/${NET}/pools/multi/`, [...new Set(dests.values())], "dest_multi");
+      store(cp, "dest_multi", rows.filter((r) => dests.has(r.pool)), t, (r) => dfound.get(dests.get(r.pool)!));
+    } catch (e) {
+      log("destination check failed", { checkpoint: cp.name, n: dests.size, error: e instanceof Error ? e.message : String(e) });
+    }
     return;
   }
   if (source === "tokens_multi") {
@@ -127,6 +150,9 @@ async function fetchSource(cp: Checkpoint, source: string, rows: Due[], t: numbe
     log("token_info skipped for budget", { checkpoint: cp.name, n: rows.length });
     return;
   }
+  const quiet = rows.filter((r: any) => !r.data || tradesIn(JSON.parse(r.data).attributes, "m30") === 0);
+  if (quiet.length) store(cp, source, quiet, t, () => null, "skipped_inactive");
+  rows = rows.filter((r) => !quiet.includes(r));
   const found = new Map<string, any>();
   for (const mint of new Set(rows.map((r) => r.mint))) {
     try {
@@ -145,8 +171,13 @@ async function runCheckpoint(cp: Checkpoint) {
     const size = source === "token_info" ? TOKEN_INFO_BATCH : BATCH;
     for (let guard = 0; guard < 40; guard++) {
       const t = nowS();
-      const rows = q.due.all(cp.offsetSec, t, cp.name, source, size) as Due[];
+      const rows = (source === "token_info" ? q.dueTokenInfo.all(cp.name, cp.name, size) : q.due.all(cp.offsetSec, t, cp.name, source, size)) as Due[];
       if (!rows.length) break;
+      if (source === "token_info") {
+        await fetchSource(cp, source, rows, t);
+        log("checkpoint", { checkpoint: cp.name, source, n: rows.length });
+        continue;
+      }
       const expired = rows.filter((r) => t - (r.created_at + cp.offsetSec) > cp.maxLateSec);
       if (expired.length) {
         store(cp, source, expired, t, () => null, "expired");
