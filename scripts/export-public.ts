@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { config } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { Chain } from "../src/chain.ts";
+import { programState } from "../site/actuary-verify.js";
 
 // Writes everything the public site and the verifier need under site/data/: the ledger, each committed batch
 // with its leaves and resolutions, the registered models, display rows per batch, calibration bins and a search index.
@@ -10,6 +11,7 @@ const out = new URL("../site/data/", import.meta.url);
 for (const d of ["", "batches", "models", "forecasts", "bins", "index"]) mkdirSync(new URL(d, out), { recursive: true });
 const db = openDb(config.dbPath);
 const ledger = new Chain({ readOnly: true }).ledger.toBase58();
+const program = await programState(config.rpcUrl, config.programId);
 const write = (path: string, value: unknown) => writeFileSync(new URL(path, out), JSON.stringify(value) + "\n");
 const now = Math.floor(Date.now() / 1000);
 const HORIZONS = [24, 72];
@@ -167,12 +169,12 @@ const pools = db.prepare("SELECT cohort, COUNT(*) n FROM pools GROUP BY cohort")
 const current = models[models.length - 1];
 write("ledger.json", {
   cluster: config.cluster,
-  rpc: config.rpcUrl,
   program: config.programId,
   authority: config.authorityPubkey,
   ledger,
+  program_deployed_slot: program.deploySlot,
   models: models.map((m) => ({ hash: m.hash, name: m.name, sig: m.sig, registered_at: m.registered_at })),
-  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
+  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, committed_slot: b.committed_slot, sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
   generated_at: now,
 });
 write("summary.json", {

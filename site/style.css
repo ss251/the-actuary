@@ -71,6 +71,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .checks li { padding: 5px 0; border-bottom: 1px dashed var(--line); }
 .checks li::before { content: "✓"; color: var(--alive); font-weight: 700; margin-right: 8px; }
 .checks li.fail::before { content: "✗"; color: var(--dead); }
+.checks li.note::before { content: "i"; color: var(--muted); }
 button.primary { font: inherit; font-weight: 600; background: var(--accent); color: #fff; border: 0; padding: 9px 16px; border-radius: 8px; cursor: pointer; }
 button.primary:disabled { opacity: 0.6; cursor: progress; }
 .proof { word-break: break-all; }

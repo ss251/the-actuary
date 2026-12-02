@@ -1,4 +1,4 @@
-import { verifyBatch, proofFor, hex } from "./actuary-verify.js";
+import { DEVNET_RPC, verifyBatch, verifyRecord, proofFor, hex } from "./actuary-verify.js";
 
 const view = document.getElementById("view");
 const cache = new Map();
@@ -30,6 +30,20 @@ const explorer = (kind, id, cluster) => `https://explorer.solana.com/${kind}/${i
 const ext = (href, text, cls = "") => `<a href="${href}" target="_blank" rel="noopener" class="${cls}">${text}</a>`;
 const label = (r) => esc(r.symbol || r.name || short(r.pool));
 const yn = (v) => (v ? "yes" : "no");
+const readerRpc = () => localStorage.getItem("actuary.rpc") || DEVNET_RPC;
+const checkList = (checks) =>
+  `<ul class="checks">${checks.map((c) => `<li class="${c.ok === false ? "fail" : c.ok === null ? "note" : ""}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
+const rpcNote = (what) => `<p class="small muted">${what} from ${esc(readerRpc())} (<a href="#" id="rpc">use another RPC</a>). The program and ledger it checks against are fixed in actuary-verify.js, not read from the published files.</p>`;
+function bindRpc(rerun) {
+  view.querySelector("#rpc")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    const url = prompt("Solana devnet RPC endpoint to check against:", readerRpc());
+    if (url === null) return;
+    if (url.trim()) localStorage.setItem("actuary.rpc", url.trim());
+    else localStorage.removeItem("actuary.rpc");
+    rerun();
+  });
+}
 
 function badge(r, h) {
   const o = r.outcome?.[h];
@@ -144,33 +158,62 @@ async function scoreboard() {
   draw(24);
 }
 
+async function runVerifyAll(l) {
+  const btn = view.querySelector("#verify-all");
+  const out = view.querySelector("#result");
+  btn.disabled = true;
+  btn.textContent = "Checking against Solana…";
+  try {
+    const { checks, batches } = await verifyRecord({
+      loadBatch: (id) => get(`batches/${id}.json`),
+      loadModel: (hash) => get(`models/${hash}.json`),
+      listed: l.batches.map((b) => b.batch_id),
+      summary: await get("summary.json"),
+      rpc: readerRpc(),
+      onBatch: (b, n) => (btn.textContent = `Checked ${b.id + 1} of ${n} batches…`),
+    });
+    out.innerHTML = checkList(checks) + rpcNote("Every batch account, the program and every commit transaction were read") ;
+    bindRpc(() => runVerifyAll(l));
+    btn.textContent = `${batches.filter((b) => b.pass).length} of ${batches.length} batches pass${checks.every((c) => c.ok !== false) ? "" : "; see below"}`;
+  } catch (e) {
+    out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    btn.textContent = "Try again";
+    btn.disabled = false;
+  }
+}
+
 async function batchesView() {
   const l = await get("ledger.json");
+  const early = (b) => l.program_deployed_slot && b.committed_slot <= l.program_deployed_slot;
   view.innerHTML = `<h1>Batches</h1>
   <p class="lede">Each hour the agent commits one batch: the Merkle root of that hour's forecasts, written to its ledger on Solana ${esc(l.cluster)}. Ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}.</p>
+  ${l.batches.some(early) ? `<p class="small muted">Batches marked "before upgrade" were committed before the program was last deployed, in slot ${l.program_deployed_slot.toLocaleString("en")}. Nothing on chain shows that the deploy left them unchanged, so they fail verification and are left out of the score.</p>` : ""}
+  <section class="card"><p><button class="primary" id="verify-all">Verify the whole record</button></p><div id="result"></div></section>
   <section class="card"><table><thead><tr><th>Batch</th><th>Committed</th><th class="num">Forecasts</th><th>Outcomes recorded</th><th>Transaction</th></tr></thead><tbody>${[...l.batches]
     .reverse()
     .map(
       (b) =>
-        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a></td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
+        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a>${early(b) ? ' <span class="badge unresolved">before upgrade</span>' : ""}</td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
     )
     .join("")}</tbody></table></section>`;
+  view.querySelector("#verify-all").addEventListener("click", () => runVerifyAll(l));
 }
 
-async function runVerify(b, l, i) {
+async function runVerify(b, i) {
   const btn = view.querySelector("#verify");
   const out = view.querySelector("#result");
   btn.disabled = true;
   btn.textContent = "Checking against Solana…";
   try {
-    const { checks, levels } = await verifyBatch(b, await get(`models/${b.model_hash}.json`), l.rpc);
-    let html = `<ul class="checks">${checks.map((c) => `<li class="${c.ok ? "" : "fail"}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
+    const { checks, levels } = await verifyBatch(b, await get(`models/${b.model_hash}.json`), { rpc: readerRpc() });
+    let html = checkList(checks);
     if (i !== null) {
       const proof = proofFor(levels, i).map(hex);
       html += `<p class="small">Merkle proof for this forecast, leaf ${i + 1} of ${b.leaves.length}: leaf hash <span class="mono">${hex(levels[0][i])}</span>, then ${proof.length} sibling hashes up to the root.</p><ol class="small mono proof">${proof.map((p) => `<li>${p}</li>`).join("")}</ol>`;
     }
-    out.innerHTML = html + `<p class="small muted">This page read the batch account from ${esc(l.rpc)} and recomputed every hash and every forecast in your browser.</p>`;
-    btn.textContent = checks.every((c) => c.ok) ? "All checks pass" : "Some checks failed";
+    out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
+    bindRpc(() => runVerify(b, i));
+    btn.textContent = checks.every((c) => c.ok !== false) ? "All checks pass" : "Some checks failed";
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
     btn.textContent = "Try again";
@@ -197,7 +240,7 @@ async function batchView(id) {
   </dl>
   <p><button class="primary" id="verify">Verify this batch in your browser</button></p><div id="result"></div></section>
   <section class="card"><h2>Forecasts in this batch</h2>${forecastTable(rows.map((r) => ({ ...r, batch: id })))}</section>`;
-  view.querySelector("#verify").addEventListener("click", () => runVerify(b, l, null));
+  view.querySelector("#verify").addEventListener("click", () => runVerify(b, null));
 }
 
 function checksTable(r) {
@@ -242,7 +285,7 @@ async function forecastView(batchId, i) {
     </section>
   </div>
   <p class="small">${ext(`https://www.geckoterminal.com/solana/pools/${r.pool}`, "Pool on GeckoTerminal")} · ${ext(explorer("address", r.mint, "mainnet-beta"), "Token on Solana Explorer")}</p>`;
-  view.querySelector("#verify").addEventListener("click", () => runVerify(b, l, i));
+  view.querySelector("#verify").addEventListener("click", () => runVerify(b, i));
 }
 
 async function binView(h, k) {
@@ -282,8 +325,20 @@ async function methodView() {
     <p class="small muted">${esc(m.name)}, fitted ${esc(m.createdAt)} on ${esc(t24.source)}: ${t24.n} pools, ${t24.alive} still trading at 24 hours. Cross-validated Brier ${(t24.cvBrierE6 / 1e6).toFixed(4)} against ${(t24.baseRateBrierE6 / 1e6).toFixed(4)} for the base rate. For 72 hours, ${esc(m.horizons.h72.trainedOn.method)}.</p>
   </section>
   <section class="card"><h2>How the record is kept</h2>
-    <p>Every hour the agent hashes each forecast (pool, mint, launch time, snapshot time, inputs, both probabilities and the model hash) into a Merkle tree and commits the root, the count and the forecast window to its ledger on Solana ${esc(l.cluster)}. The program stamps each commit with the cluster clock and refuses a window that ends in the future. Once 24 and 72 hours have passed, it commits the root of the outcomes, the number resolved, the number still trading and the Brier score, once per horizon.</p>
-    <p>Program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}, ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, model registered in ${ext(explorer("tx", l.models[0]?.sig, l.cluster), "this transaction")}. To check everything yourself, press Verify on any batch, or run <code>npm run export && npm run verify</code> in the repository.</p>
+    <p>Every hour the agent hashes each forecast (pool, mint, launch time, snapshot time, inputs, both probabilities and the model hash) into a Merkle tree and commits the root, the count and the forecast window to its ledger on Solana ${esc(l.cluster)}. The program stamps each commit with the cluster clock, refuses a window that ends in the future, and accepts the outcomes for a horizon only once 24 or 72 hours have passed since the commit. Outcomes go on chain the same way, once per horizon: the root of one outcome record per forecast, the number resolved, the number still trading and the Brier score.</p>
+    <p>Program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}, ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, model registered in ${ext(explorer("tx", l.models[0]?.sig, l.cluster), "this transaction")}.</p>
+  </section>
+  <section class="card"><h2>What Verify checks</h2>
+    <p>Verify on a batch, and Verify the whole record on the <a href="#/batches">Batches</a> page, run in your browser against a Solana RPC you choose. They check that:</p>
+    <ul>
+      <li>the program and ledger are The Actuary's, fixed in the verifier rather than read from the published files;</li>
+      <li>every batch on chain is published, and each pool is forecast once;</li>
+      <li>each batch's leaves hash to the root in its account and in its commit transaction, and the program has not been redeployed since the commit;</li>
+      <li>every forecast follows from its inputs under the committed model and was made inside the committed window;</li>
+      <li>every outcome count and Brier score, and the scoreboard, follow from the published records.</li>
+    </ul>
+    <p>The same checks run from the repository with <code>npm run verify -- --data &lt;this site's address&gt;/data/</code>.</p>
+    <p>They can't check what happened to the pools: outcomes are the agent's reading of CoinGecko's on-chain data, and launch times come from the same source. The program can still be upgraded; Verify shows by which key, and fails any batch committed before the last deploy.</p>
   </section>
   <section class="card"><h2>Limits</h2><ul>
     <li>"Still trading" means at least one trade in the hour before the check. A single bot trade counts.</li>

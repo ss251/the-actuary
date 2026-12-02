@@ -1,17 +1,48 @@
 import { readFileSync } from "node:fs";
-import { verifyBatch } from "../site/actuary-verify.js";
+import { DEVNET_RPC, verifyBatch, verifyRecord } from "../site/actuary-verify.js";
 
-const data = new URL("../site/data/", import.meta.url);
-const read = (p: string) => JSON.parse(readFileSync(new URL(p, data), "utf8"));
-const ledger = read("ledger.json");
-const ids = process.argv[2] && process.argv[2] !== "all" ? [Number(process.argv[2])] : ledger.batches.map((b: any) => b.batch_id);
-let failed = 0;
-for (const id of ids) {
-  const file = read(`batches/${id}.json`);
-  const { checks } = await verifyBatch(file, read(`models/${file.model_hash}.json`), process.env.ACTUARY_RPC_URL ?? ledger.rpc);
-  const bad = checks.filter((c: any) => !c.ok);
-  failed += bad.length ? 1 : 0;
-  console.log(`batch ${id}: ${checks.length - bad.length}/${checks.length} checks pass`);
-  for (const c of checks) if (!c.ok || ids.length === 1) console.log(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}${c.detail ? ` (${c.detail})` : ""}`);
+// npm run verify -- [all | <batch number>] [--rpc <url>] [--data <directory or URL>]
+// Checks the published record against Solana. The RPC defaults to public devnet and the data to this repository's
+// site/data/; pass the site's data/ URL to check what the site serves.
+const args = process.argv.slice(2);
+const option = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? undefined : args.splice(i, 2)[1];
+};
+const rpc = option("rpc") ?? DEVNET_RPC;
+const dataArg = option("data");
+const base = dataArg ? new URL(dataArg.endsWith("/") ? dataArg : `${dataArg}/`, `file://${process.cwd()}/`) : new URL("../site/data/", import.meta.url);
+const read = async (path: string) => {
+  const url = new URL(path, base);
+  if (url.protocol === "file:") return JSON.parse(readFileSync(url, "utf8"));
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+};
+const line = (c: any) => `  ${c.ok === null ? "note" : c.ok ? "ok  " : "FAIL"} ${c.name}${c.detail ? ` (${c.detail})` : ""}`;
+console.log(`Checking ${base.href} against ${rpc}`);
+const target = args[0] ?? "all";
+let checks: any[];
+if (target !== "all") {
+  const file = await read(`batches/${Number(target)}.json`);
+  checks = (await verifyBatch(file, await read(`models/${file.model_hash}.json`), { rpc })).checks;
+} else {
+  const ledger = await read("ledger.json").catch(() => ({ batches: [] }));
+  checks = (
+    await verifyRecord({
+      loadBatch: (id: number) => read(`batches/${id}.json`),
+      loadModel: (hash: string) => read(`models/${hash}.json`),
+      listed: ledger.batches.map((b: any) => b.batch_id),
+      summary: await read("summary.json").catch(() => null),
+      rpc,
+      onBatch: (b: any) => {
+        const bad = b.checks.filter((c: any) => c.ok === false);
+        console.log(`batch ${b.id}: ${bad.length ? `${bad.length} checks fail` : "all checks pass"}`);
+        for (const c of bad) console.log(line(c));
+      },
+    })
+  ).checks;
+  console.log("whole record:");
 }
-process.exitCode = failed ? 1 : 0;
+for (const c of checks) console.log(line(c));
+process.exitCode = checks.every((c: any) => c.ok !== false) ? 0 : 1;
