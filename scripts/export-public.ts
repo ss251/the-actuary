@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { config } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { Chain } from "../src/chain.ts";
-import { programState } from "../site/actuary-verify.js";
+import { EDGES_BP, HORIZONS, programState, scoreboard, scoreEntries } from "../site/actuary-verify.js";
 
 // Writes everything the public site and the verifier need under site/data/: the ledger, each committed batch
 // with its leaves and resolutions, the registered models, display rows per batch, calibration bins and a search index.
+// The scoreboard is computed from the published outcome leaves of the batches committed since the program's last
+// deploy, with the verifier's own functions, so a reader's recomputation matches it exactly.
 
 const out = new URL("../site/data/", import.meta.url);
 for (const d of ["", "batches", "models", "forecasts", "bins", "index"]) mkdirSync(new URL(d, out), { recursive: true });
@@ -14,8 +16,6 @@ const ledger = new Chain({ readOnly: true }).ledger.toBase58();
 const program = await programState(config.rpcUrl, config.programId);
 const write = (path: string, value: unknown) => writeFileSync(new URL(path, out), JSON.stringify(value) + "\n");
 const now = Math.floor(Date.now() / 1000);
-const HORIZONS = [24, 72];
-const EDGES = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
 const BASE_RATE_BP: Record<number, number> = { 24: 150, 72: 65 };
 
 const models = db.prepare("SELECT hash, name, json, sig, registered_at FROM models ORDER BY registered_at").all() as any[];
@@ -44,7 +44,8 @@ const checksOf = db.prepare(
    WHERE f.batch_id = ? AND s.source IN ('pools_multi', 'dest_multi') AND s.checkpoint IN ('h1', 'h6', 'h24', 'h48', 'h72')`,
 );
 
-const resolved: Record<number, { p: number; alive: number; batch: number; i: number; symbol: string | null }[]> = { 24: [], 72: [] };
+const files: any[] = [];
+const display = new Map<number, Map<string, any>>();
 const recent: any[] = [];
 const index = new Map<string, Map<string, [number, number][]>>();
 const addIndex = (addr: string, hit: [number, number]) => {
@@ -69,7 +70,7 @@ for (const b of batches) {
       resolved_at: r.resolved_at,
       leaves: (outcomeLeaves.all(b.batch_id, r.horizon) as any[]).map((o) => o.leaf),
     };
-  write(`batches/${b.batch_id}.json`, {
+  const file = {
     batch_id: b.batch_id,
     cluster: b.cluster,
     program: config.programId,
@@ -85,7 +86,9 @@ for (const b of batches) {
     model_hash: b.model_hash,
     leaves,
     resolutions,
-  });
+  };
+  write(`batches/${b.batch_id}.json`, file);
+  files.push(file);
 
   const outcomes = new Map<string, any>();
   for (const o of outcomesOf.all(b.batch_id) as any[]) outcomes.set(`${o.pool}:${o.horizon}`, o);
@@ -98,10 +101,8 @@ for (const b of batches) {
   const rows = (rowsOf.all(b.batch_id) as any[]).map((r) => {
     const outcome: Record<string, unknown> = {};
     for (const h of HORIZONS) {
-      const o = outcomes.get(`${r.pool}:${h}`);
+      const o = resolutions[h] ? outcomes.get(`${r.pool}:${h}`) : null;
       if (o) outcome[h] = { status: o.status, at: o.checked_at, evidence: JSON.parse(o.evidence ?? "null") };
-      if (o && o.status !== "unresolved")
-        resolved[h].push({ p: h === 24 ? r.p24_bp : r.p72_bp, alive: o.status === "alive" ? 1 : 0, batch: b.batch_id, i: r.leaf_index, symbol: r.symbol });
     }
     addIndex(r.pool, [b.batch_id, r.leaf_index]);
     if (r.mint !== r.pool) addIndex(r.mint, [b.batch_id, r.leaf_index]);
@@ -123,6 +124,7 @@ for (const b of batches) {
       checks: checks.get(r.pool) ?? {},
     };
   });
+  display.set(b.batch_id, new Map(rows.map((r) => [r.pool, r])));
   forecasts += rows.length;
   write(`forecasts/${b.batch_id}.json`, rows);
   for (const r of rows) recent.push({ batch: b.batch_id, ...r, checks: undefined, inputs: undefined });
@@ -138,26 +140,28 @@ const wilson = (k: number, n: number) => {
 };
 const calibration: Record<number, unknown[]> = {};
 const brier: Record<number, unknown> = {};
+const scored = files.filter((f) => f.committed_slot > program.deploySlot);
 for (const h of HORIZONS) {
-  const rs = resolved[h];
-  calibration[h] = EDGES.slice(0, -1).map((lo, k) => {
-    const members = rs.filter((r) => r.p >= lo && r.p < EDGES[k + 1]);
-    write(`bins/${h}-${k}.json`, members.map((m) => [m.batch, m.i, m.symbol, m.p, m.alive]));
-    const n = members.length;
-    const alive = members.reduce((s, m) => s + m.alive, 0);
-    if (!n) return { k, lo_bp: lo, hi_bp: EDGES[k + 1], n };
+  const s = scoreboard(scored.flatMap((f) => scoreEntries(f, h)));
+  const members = scored.flatMap((f) =>
+    (f.resolutions[h]?.leaves ?? [])
+      .map((l: string) => JSON.parse(l))
+      .filter((o: any) => o.status === "alive" || o.status === "dead")
+      .map((o: any) => {
+        const r = display.get(f.batch_id)!.get(o.pool);
+        return { p: h === 24 ? r.p24 : r.p72, alive: o.status === "alive" ? 1 : 0, batch: f.batch_id, i: r.i, symbol: r.symbol };
+      }),
+  );
+  calibration[h] = s.bins.map(({ k, n, alive }: { k: number; n: number; alive: number }) => {
+    const [lo, hi] = [EDGES_BP[k], EDGES_BP[k + 1]];
+    const ms = members.filter((m) => m.p >= lo && m.p < hi);
+    write(`bins/${h}-${k}.json`, ms.map((m) => [m.batch, m.i, m.symbol, m.p, m.alive]));
+    if (!n) return { k, lo_bp: lo, hi_bp: hi, n };
     const [wlo, whi] = wilson(alive, n);
-    return { k, lo_bp: lo, hi_bp: EDGES[k + 1], n, alive, mean: members.reduce((s, m) => s + m.p, 0) / n / 10000, observed: alive / n, lo: wlo, hi: whi };
+    return { k, lo_bp: lo, hi_bp: hi, n, alive, mean: ms.reduce((t, m) => t + m.p, 0) / n / 10000, observed: alive / n, lo: wlo, hi: whi };
   });
-  const n = rs.length;
-  brier[h] = n
-    ? {
-        n,
-        alive: rs.reduce((s, r) => s + r.alive, 0),
-        model: rs.reduce((s, r) => s + (r.p / 10000 - r.alive) ** 2, 0) / n,
-        base_rate: rs.reduce((s, r) => s + (BASE_RATE_BP[h] / 10000 - r.alive) ** 2, 0) / n,
-        base_rate_bp: BASE_RATE_BP[h],
-      }
+  brier[h] = s.n
+    ? { n: s.n, alive: s.alive, model: s.brier, base_rate: members.reduce((t, m) => t + (BASE_RATE_BP[h] / 10000 - m.alive) ** 2, 0) / s.n, base_rate_bp: BASE_RATE_BP[h] }
     : { n: 0, base_rate_bp: BASE_RATE_BP[h] };
 }
 
@@ -189,9 +193,9 @@ write("summary.json", {
   batches: batches.length,
   last_batch: last ? { batch_id: last.batch_id, count: last.count, committed_at: last.committed_at, sig: last.sig } : null,
   next_commit_at: nextCommit,
-  first_outcome_at: batches.length ? batches[0].window_end + 24 * 3600 + 300 : null,
+  first_outcome_at: scored.length ? scored[0].committed_at + 24 * 3600 + 300 : null,
   calibration,
   brier,
   recent: recent.slice(-25).reverse(),
 });
-console.log(JSON.stringify({ models: models.length, batches: batches.length, forecasts, resolved24: resolved[24].length, resolved72: resolved[72].length }));
+console.log(JSON.stringify({ models: models.length, batches: batches.length, scored: scored.length, forecasts, resolved24: (brier[24] as any).n, resolved72: (brier[72] as any).n }));

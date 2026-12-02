@@ -4,6 +4,7 @@ import { openDb, tx } from "./db.ts";
 import { Chain } from "./chain.ts";
 import { buildTree, canonical, leafHash, rootOf } from "./merkle.ts";
 import { inputsFromPool, modelHash, predict, toBasisPoints, type Model } from "./model.ts";
+import { scoreOutcomes } from "../site/actuary-verify.js";
 
 const HORIZONS = [24, 72];
 const MAX_SNAPSHOT_LAG = 900;
@@ -180,31 +181,16 @@ async function resolveDue(chain: Chain, now: number) {
         log("resolution waiting for checks", { batch: b.batch_id, horizon: h, waiting });
         continue;
       }
-      const leaves: Buffer[] = [];
-      let resolved = 0;
-      let survived = 0;
-      let brier = 0;
-      tx(db, () => {
-        for (const { f, o } of outs) {
-          const out = o ?? { status: "unresolved", checkedAt: null, evidence: { reason: "never checked" } };
-          let leaf: Record<string, unknown> | null = null;
-          if (out.status !== "unresolved") {
-            const alive = out.status === "alive" ? 1 : 0;
-            const p = (h === 24 ? f.p24_bp : f.p72_bp) / 10000;
-            resolved++;
-            survived += alive;
-            brier += (p - alive) ** 2;
-            leaf = { v: 1, pool: f.pool, horizon: h, alive, checked_at: out.checkedAt, evidence: out.evidence };
-            leaves.push(leafHash(leaf));
-          }
-          db.prepare("INSERT OR REPLACE INTO outcomes (pool, horizon, status, checked_at, evidence, leaf, leaf_hash) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-            f.pool, h, out.status, out.checkedAt, JSON.stringify(out.evidence), leaf ? canonical(leaf) : null, leaf ? leafHash(leaf).toString("hex") : null,
-          );
-        }
+      const records = outs.map(({ f, o }) => {
+        const out = o ?? { status: "unresolved", checkedAt: null, evidence: { reason: "never checked" } };
+        return { out, leaf: { v: 2, pool: f.pool, horizon: h, status: out.status, checked_at: out.checkedAt, evidence: out.evidence } };
       });
-      leaves.sort(Buffer.compare);
-      const root = leaves.length ? rootOf(buildTree(leaves)) : Buffer.alloc(32);
-      const brierE6 = resolved ? Math.round((brier / resolved) * 1e6) : 0;
+      const { resolved, survived, brierE6 } = scoreOutcomes(records.map((r) => r.leaf), new Map(fs.map((f) => [f.pool, f])), h);
+      tx(db, () => {
+        const put = db.prepare("INSERT OR REPLACE INTO outcomes (pool, horizon, status, checked_at, evidence, leaf, leaf_hash) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        for (const { out, leaf } of records) put.run(leaf.pool, h, out.status, out.checkedAt, JSON.stringify(out.evidence), canonical(leaf), leafHash(leaf).toString("hex"));
+      });
+      const root = rootOf(buildTree(records.map((r) => leafHash(r.leaf)).sort(Buffer.compare)));
       db.prepare("INSERT OR REPLACE INTO resolutions (batch_id, horizon, root, resolved, survived, brier_e6) VALUES (?, ?, ?, ?, ?, ?)").run(b.batch_id, h, root.toString("hex"), resolved, survived, brierE6);
       let sig: string | null = null;
       try {

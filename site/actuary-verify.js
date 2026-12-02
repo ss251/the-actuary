@@ -365,14 +365,14 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, ancho
       outs.every((o) => o.horizon === h && ["alive", "dead", "unresolved"].includes(o.status)) && pools.length === leaves.length && new Set(pools).size === pools.length && pools.every((p) => forecasts.has(p)),
       `${outs.length} records for ${leaves.length} forecasts`,
     );
-    if (!pools.every((p) => forecasts.has(p))) continue;
-    const s = scoreOutcomes(outs, forecasts, h);
+    const known = outs.filter((o) => forecasts.has(o.pool));
+    const s = scoreOutcomes(known, forecasts, h);
     check(
       `${h}-hour counts and Brier score follow from the records`,
       [onChain, { resolved: r.resolved, survived: r.survived, brierE6: r.brier_e6 }].every((x) => x.resolved === s.resolved && x.survived === s.survived && x.brierE6 === s.brierE6),
       `${s.resolved} resolved, ${s.survived} still trading, Brier ${(s.brierE6 / 1e6).toFixed(4)}`,
     );
-    const early = outs.filter((o) => o.status !== "unresolved" && !(o.checked_at >= forecasts.get(o.pool).created_at + h * 3600));
+    const early = known.filter((o) => o.status !== "unresolved" && !(o.checked_at >= forecasts.get(o.pool).created_at + h * 3600));
     check(`${h}-hour checks were made at least ${h} hours after each launch`, early.length === 0, early.length ? `${early.length} too early` : "");
   }
   return { checks, account: b, levels, address, commit: tx };
