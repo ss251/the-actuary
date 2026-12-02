@@ -91,10 +91,7 @@ pub mod actuary {
         };
         let now = Clock::get()?.unix_timestamp;
         let batch = &mut ctx.accounts.batch;
-        require!(
-            now >= batch.window_end + i64::from(horizon_hours) * 3600,
-            ActuaryError::TooEarly
-        );
+        require!(horizon_passed(now, batch.committed_at, horizon_hours), ActuaryError::TooEarly);
         require!(batch.resolutions[index].resolved_at == 0, ActuaryError::AlreadyResolved);
         require!(resolved <= batch.count && survived <= resolved, ActuaryError::BadCounts);
         require!(brier_e6 <= 1_000_000, ActuaryError::BadCounts);
@@ -116,6 +113,10 @@ pub mod actuary {
         });
         Ok(())
     }
+}
+
+pub fn horizon_passed(now: i64, committed_at: i64, horizon_hours: u16) -> bool {
+    now >= committed_at + i64::from(horizon_hours) * 3600
 }
 
 #[derive(Accounts)]
@@ -284,7 +285,7 @@ pub enum ActuaryError {
     BadWindow,
     #[msg("Horizon must be 24 or 72 hours")]
     BadHorizon,
-    #[msg("The horizon has not passed for every forecast in this batch")]
+    #[msg("The horizon has not passed since this batch was committed")]
     TooEarly,
     #[msg("This horizon is already resolved")]
     AlreadyResolved,
@@ -292,4 +293,19 @@ pub enum ActuaryError {
     BadCounts,
     #[msg("Counter overflow")]
     Overflow,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::horizon_passed;
+
+    #[test]
+    fn horizons_count_from_the_commit() {
+        let committed = 1_796_227_547;
+        assert!(!horizon_passed(committed, committed, 24));
+        assert!(!horizon_passed(committed + 24 * 3600 - 1, committed, 24));
+        assert!(horizon_passed(committed + 24 * 3600, committed, 24));
+        assert!(!horizon_passed(committed + 72 * 3600 - 1, committed, 72));
+        assert!(horizon_passed(committed + 72 * 3600, committed, 72));
+    }
 }

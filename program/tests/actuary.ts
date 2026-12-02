@@ -80,30 +80,27 @@ describe("actuary", () => {
     );
   });
 
-  it("resolves an old batch once per horizon", async () => {
+  it("counts horizons from the commit, so a backdated window can't be resolved early", async () => {
     const t = now();
     await program.methods
       .commitBatch(root("batch 1"), 10, new anchor.BN(t - 80 * 3600), new anchor.BN(t - 73 * 3600))
       .accountsPartial({ authority, ledger, model, batch: batchPda(1) })
       .rpc();
-    await program.methods.resolveBatch(24, root("o24"), 10, 2, 123456).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc();
-    await program.methods.resolveBatch(72, root("o72"), 10, 1, 65432).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc();
-    const b = await program.account.batch.fetch(batchPda(1));
-    assert.equal(b.resolutions[0].survived, 2);
-    assert.equal(b.resolutions[1].brierE6, 65432);
-    assert.isAbove(b.resolutions[1].resolvedAt.toNumber(), 0);
     await expectError(
-      program.methods.resolveBatch(24, root("again"), 10, 3, 1).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc(),
-      "AlreadyResolved",
+      program.methods.resolveBatch(24, root("o24"), 10, 2, 123456).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc(),
+      "TooEarly",
+    );
+    await expectError(
+      program.methods.resolveBatch(72, root("o72"), 10, 1, 65432).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc(),
+      "TooEarly",
     );
     await expectError(
       program.methods.resolveBatch(48, root("o48"), 10, 1, 1).accountsPartial({ authority, ledger, batch: batchPda(1) }).rpc(),
       "BadHorizon",
     );
-    await expectError(
-      program.methods.resolveBatch(72, root("bad"), 11, 1, 1).accountsPartial({ authority, ledger, batch: batchPda(0) }).rpc(),
-      "TooEarly",
-    );
+    const b = await program.account.batch.fetch(batchPda(1));
+    assert.equal(b.resolutions[0].resolvedAt.toNumber(), 0);
+    assert.equal(b.resolutions[1].resolvedAt.toNumber(), 0);
   });
 
   it("refuses commits from another wallet", async () => {

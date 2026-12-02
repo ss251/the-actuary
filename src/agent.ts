@@ -167,7 +167,7 @@ async function resolveDue(chain: Chain, now: number) {
   for (const h of HORIZONS) {
     const due = db
       .prepare(
-        `SELECT * FROM batches b WHERE b.status = 'committed' AND b.cluster = ? AND b.window_end + ? <= ?
+        `SELECT * FROM batches b WHERE b.status = 'committed' AND b.cluster = ? AND b.committed_at + ? <= ?
          AND NOT EXISTS (SELECT 1 FROM resolutions r WHERE r.batch_id = b.batch_id AND r.horizon = ? AND r.sig IS NOT NULL)
          ORDER BY b.batch_id`,
       )
@@ -176,7 +176,7 @@ async function resolveDue(chain: Chain, now: number) {
       const fs = db.prepare("SELECT pool, p24_bp, p72_bp FROM forecasts WHERE batch_id = ? ORDER BY leaf_index").all(b.batch_id) as any[];
       const outs = fs.map((f) => ({ f, o: outcomeOf(f.pool, h) }));
       const waiting = outs.filter((x) => !x.o).length;
-      if (waiting && now < b.window_end + h * 3600 + GIVE_UP_AFTER) {
+      if (waiting && now < b.committed_at + h * 3600 + GIVE_UP_AFTER) {
         log("resolution waiting for checks", { batch: b.batch_id, horizon: h, waiting });
         continue;
       }
