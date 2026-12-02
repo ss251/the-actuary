@@ -220,6 +220,7 @@ async function runVerify(b, i) {
     const { checks, levels } = await verifyBatch(b, await get(`models/${b.model_hash}.json`), {
       rpc: readerRpc(),
       mainnetRpc: readerMainnetRpc(),
+      launches: 20,
       onLaunch: (k, n) => (btn.textContent = `Reading creation transactions on mainnet, ${k} of ${n}…`),
     });
     let html = checkList(checks);
@@ -227,7 +228,7 @@ async function runVerify(b, i) {
       const proof = proofFor(levels, i).map(hex);
       html += `<p class="small">Merkle proof that this forecast is in the batch: its leaf hash <span class="mono">${hex(levels[0][i])}</span>, then ${proof.length} sibling hashes up to the root. Each step hashes a sorted pair, so the proof shows the forecast is in the batch, not where.</p><ol class="small mono proof">${proof.map((p) => `<li>${p}</li>`).join("")}</ol>`;
     }
-    out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction", "every pool's creation transaction") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
+    out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction", "the creation transactions of 20 pools, picked at random in your browser (npm run verify reads every one),") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
     bindRpc(() => runVerify(b, i));
     btn.textContent = checks.every((c) => c.ok !== false) ? "All checks pass" : "Some checks failed";
   } catch (e) {

@@ -11,7 +11,7 @@ export const PINNED = {
 };
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
-const MAINNET_GAP_MS = 350;
+const MAINNET_GAP_MS = 1100;
 export const HORIZONS = [24, 72];
 export const EDGES_BP = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111";
@@ -333,9 +333,9 @@ export const firstWindowLead = (leaves, committedAt) => Math.min(...leaves.map((
 // canonical and hash to the root in the Batch account derived from the ledger and batch number, the program has not
 // been redeployed since the commit and the commit transaction carries the same root, every forecast follows from its
 // inputs under the committed model and falls inside the committed window, every launch time is the block time of the
-// pool's creation transaction on mainnet (all of them, or `launches` picked at random, read one every 350 ms because the
-// public endpoint allows 40 calls of one method per 10 seconds), and every recorded outcome follows from one outcome
-// record per forecast. A creation transaction that cannot be read fails the launch check rather than the whole run.
+// pool's creation transaction on mainnet (all of them, or `launches` picked at random, read a little under one a second,
+// the pace the public endpoint answers transaction reads at), and every recorded outcome follows from one outcome record
+// per forecast. A creation transaction that cannot be read fails the launch check rather than the whole run.
 export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", onLaunch = () => {}, anchors = PINNED, program = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
