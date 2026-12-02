@@ -11,6 +11,7 @@ export const PINNED = {
 };
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+const MAINNET_GAP_MS = 350;
 export const HORIZONS = [24, 72];
 export const EDGES_BP = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
 const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111";
@@ -328,8 +329,9 @@ export function scoreEntries(file, h) {
 // canonical and hash to the root in the Batch account derived from the ledger and batch number, the program has not
 // been redeployed since the commit and the commit transaction carries the same root, every forecast follows from its
 // inputs under the committed model and falls inside the committed window, every launch time is the block time of the
-// pool's creation transaction on mainnet (all of them, or `launches` picked at random), and every recorded outcome
-// follows from one outcome record per forecast.
+// pool's creation transaction on mainnet (all of them, or `launches` picked at random, read one every 350 ms because the
+// public endpoint allows 40 calls of one method per 10 seconds), and every recorded outcome follows from one outcome
+// record per forecast. A creation transaction that cannot be read fails the launch check rather than the whole run.
 export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", onLaunch = () => {}, anchors = PINNED, program = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
@@ -380,17 +382,28 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
   const unnamed = leaves.filter((l) => typeof l.created_sig !== "string").length;
   const sampled = launches === "all" ? leaves : pick(leaves, launches);
   const wrongLaunch = [];
+  const unread = [];
   let launchesRead = 0;
+  let nextAt = 0;
   if (!unnamed)
     await each(sampled, 2, async (l) => {
-      const why = await launchProblem(mainnetRpc, l);
+      const wait = nextAt - Date.now();
+      nextAt = Math.max(nextAt, Date.now()) + MAINNET_GAP_MS;
+      if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
+      const why = await launchProblem(mainnetRpc, l).catch((e) => void unread.push(e.message));
       if (why) wrongLaunch.push(`${l.pool}: ${why}`);
       onLaunch(++launchesRead, sampled.length);
     });
   check(
     launches === "all" ? "every launch time is the block time of the transaction that created the pool on mainnet" : `the launch times of ${sampled.length} pools picked at random match the transactions that created them on mainnet`,
-    !unnamed && wrongLaunch.length === 0,
-    unnamed ? `${unnamed} of ${leaves.length} leaves name no creation transaction` : wrongLaunch.length ? `${wrongLaunch.length} of ${sampled.length} do not: ${wrongLaunch.slice(0, 2).join("; ")}` : `${sampled.length} read from ${mainnetRpc}`,
+    !unnamed && wrongLaunch.length === 0 && unread.length === 0,
+    unnamed
+      ? `${unnamed} of ${leaves.length} leaves name no creation transaction`
+      : wrongLaunch.length
+        ? `${wrongLaunch.length} of ${sampled.length} do not: ${wrongLaunch.slice(0, 2).join("; ")}`
+        : unread.length
+          ? `${unread.length} of ${sampled.length} could not be read from ${mainnetRpc} (${unread[0]}); try again later or use another mainnet RPC`
+          : `${sampled.length} read from ${mainnetRpc}`,
   );
   const earliest = Math.min(...leaves.map((l) => l.created_at));
   const lead = earliest + 23 * 3600 - b.committedAt;
@@ -448,7 +461,9 @@ export async function verifyRecord({ loadBatch, loadModel, listed = [], summary 
     let result = { checks: [{ name: "the batch file is published", ok: false, detail: `batch ${id}` }] };
     if (file) {
       const model = await loadModel(file.model_hash).catch(() => null);
-      result = model ? await verifyBatch(file, model, { rpc: rpcUrl, mainnetRpc, launches, anchors, program }) : { checks: [{ name: "the model file is published", ok: false, detail: file.model_hash }] };
+      result = model
+        ? await verifyBatch(file, model, { rpc: rpcUrl, mainnetRpc, launches, anchors, program }).catch((e) => ({ checks: [{ name: "the batch could be checked", ok: false, detail: e.message }] }))
+        : { checks: [{ name: "the model file is published", ok: false, detail: file.model_hash }] };
       for (const s of file.leaves) {
         const pool = JSON.parse(s).pool;
         if (owner.has(pool)) repeats.push(owner.get(pool) === id ? `${pool} twice in batch ${id}` : `${pool} in batches ${owner.get(pool)} and ${id}`);
