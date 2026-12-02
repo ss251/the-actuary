@@ -1,0 +1,12 @@
+{
+  "name": "the-actuary",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "collector": "node --disable-warning=ExperimentalWarning src/collector.ts",
+    "status": "node --disable-warning=ExperimentalWarning src/status.ts"
+  }
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=The Actuary collector: new Solana pools from CoinGecko into SQLite
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/hackathons/longtail/actuary
+EnvironmentFile=%h/hackathons/longtail/actuary/.env.local
+ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning src/collector.ts
+Restart=always
+RestartSec=20
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target
