@@ -10,4 +10,4 @@ EnvironmentFile=%h/hackathons/longtail/actuary/.env.local
 ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning src/creations.ts
 StandardOutput=append:%h/hackathons/longtail/actuary/data/creations.log
 StandardError=append:%h/hackathons/longtail/actuary/data/creations.log
-TimeoutStartSec=5min
+TimeoutStartSec=10min
