@@ -325,6 +325,10 @@ export function scoreEntries(file, h) {
     .map((o) => ({ p: forecasts.get(o.pool)[h === 24 ? "p24_bp" : "p72_bp"], alive: o.status === "alive" ? 1 : 0 }));
 }
 
+// Seconds from a batch's commit to the opening of its first 24-hour outcome window, the hour before its earliest launch
+// turns 24 hours old. A batch passes only when the commit came first, so this is positive.
+export const firstWindowLead = (leaves, committedAt) => Math.min(...leaves.map((l) => l.created_at)) + 23 * 3600 - committedAt;
+
 // Checks one published batch file against the chain: the file names the pinned program and ledger, its leaves are
 // canonical and hash to the root in the Batch account derived from the ledger and batch number, the program has not
 // been redeployed since the commit and the commit transaction carries the same root, every forecast follows from its
@@ -405,9 +409,8 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
           ? `${unread.length} of ${sampled.length} could not be read from ${mainnetRpc} (${unread[0]}); try again later or use another mainnet RPC`
           : `${sampled.length} read from ${mainnetRpc}`,
   );
-  const earliest = Math.min(...leaves.map((l) => l.created_at));
-  const lead = earliest + 23 * 3600 - b.committedAt;
-  check("committed before any 24-hour outcome window opened", lead > 0, `${(lead / 3600).toFixed(1)} h before the first window`);
+  const lead = firstWindowLead(leaves, b.committedAt);
+  check("committed before any 24-hour outcome window opened", lead > 0, lead > 0 ? `${(lead / 3600).toFixed(1)} h before the first window` : `${(-lead / 3600).toFixed(1)} h after the first window opened`);
   const forecasts = new Map(leaves.map((l) => [l.pool, l]));
   for (const h of HORIZONS) {
     const onChain = b.resolutions[h];

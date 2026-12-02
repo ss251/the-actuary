@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { config } from "../src/config.ts";
 import { openDb } from "../src/db.ts";
 import { Chain } from "../src/chain.ts";
-import { EDGES_BP, HORIZONS, programState, scoreboard, scoreEntries } from "../site/actuary-verify.js";
+import { EDGES_BP, HORIZONS, firstWindowLead, programState, scoreboard, scoreEntries } from "../site/actuary-verify.js";
 
 // Writes everything the public site and the verifier need under site/data/: the ledger, each committed batch
 // with its leaves and resolutions, the registered models, display rows per batch, calibration bins and a search index.
@@ -143,7 +143,8 @@ const wilson = (k: number, n: number) => {
 const calibration: Record<number, unknown[]> = {};
 const brier: Record<number, unknown> = {};
 const proven = new Set(files.filter((f) => f.leaves.every((l: string) => JSON.parse(l).created_sig)).map((f) => f.batch_id));
-const scored = files.filter((f) => f.committed_slot > program.deploySlot && proven.has(f.batch_id));
+const inTime = new Set(files.filter((f) => firstWindowLead(f.leaves.map((l: string) => JSON.parse(l)), f.committed_at) > 0).map((f) => f.batch_id));
+const scored = files.filter((f) => f.committed_slot > program.deploySlot && proven.has(f.batch_id) && inTime.has(f.batch_id));
 for (const h of HORIZONS) {
   const s = scoreboard(scored.flatMap((f) => scoreEntries(f, h)));
   const members = scored.flatMap((f) =>
@@ -181,7 +182,7 @@ write("ledger.json", {
   ledger,
   program_deployed_slot: program.deploySlot,
   models: models.map((m) => ({ hash: m.hash, name: m.name, sig: m.sig, registered_at: m.registered_at })),
-  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, committed_slot: b.committed_slot, launch_proofs: proven.has(b.batch_id), sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
+  batches: batches.map((b) => ({ batch_id: b.batch_id, count: b.count, committed_at: b.committed_at, committed_slot: b.committed_slot, launch_proofs: proven.has(b.batch_id), committed_in_time: inTime.has(b.batch_id), sig: b.sig, address: b.address, resolved: Object.keys((resolutionsOf.all(b.batch_id) as any[]).reduce((a, r) => ({ ...a, [r.horizon]: 1 }), {})) })),
   generated_at: now,
 });
 write("summary.json", {

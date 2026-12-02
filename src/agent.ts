@@ -8,6 +8,8 @@ import { scoreOutcomes } from "../site/actuary-verify.js";
 
 const HORIZONS = [24, 72];
 const MAX_SNAPSHOT_LAG = 900;
+const MAX_LAUNCH_GAP = 300;
+const MAX_FORECAST_AGE = 22 * 3600;
 const GIVE_UP_AFTER = 50 * 3600;
 
 const db = openDb(config.dbPath);
@@ -61,10 +63,10 @@ function makeForecasts(now: number): number {
     .prepare(
       `SELECT p.pool, p.mint, p.dex, c.block_time AS created_at, c.sig AS created_sig, s.taken_at, s.due_at, s.data FROM pools p
        JOIN snapshots s ON s.pool = p.pool AND s.checkpoint = 'h1' AND s.source = 'pools_multi' AND s.status = 'ok'
-       JOIN creations c ON c.pool = p.pool AND c.status = 'ok'
+       JOIN creations c ON c.pool = p.pool AND c.status = 'ok' AND abs(c.block_time - p.created_at) <= ? AND c.block_time > ?
        WHERE NOT EXISTS (SELECT 1 FROM forecasts f WHERE f.pool = p.pool) AND s.taken_at - s.due_at <= ?`,
     )
-    .all(MAX_SNAPSHOT_LAG) as any[];
+    .all(MAX_LAUNCH_GAP, now - MAX_FORECAST_AGE, MAX_SNAPSHOT_LAG) as any[];
   const insert = db.prepare(
     "INSERT INTO forecasts (pool, mint, dex, created_at, snapshot_at, forecast_at, p24_bp, p72_bp, model_hash, inputs, leaf, leaf_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );

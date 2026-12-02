@@ -194,16 +194,18 @@ async function batchesView() {
   const l = await get("ledger.json");
   const early = (b) => l.program_deployed_slot && b.committed_slot <= l.program_deployed_slot;
   const unproven = (b) => !early(b) && !b.launch_proofs;
+  const late = (b) => !early(b) && !unproven(b) && b.committed_in_time === false;
   view.innerHTML = `<h1>Batches</h1>
   <p class="lede">Each hour the agent commits one batch: the Merkle root of that hour's forecasts, written to its ledger on Solana ${esc(l.cluster)}. Ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}.</p>
   ${l.batches.some(early) ? `<p class="small muted">Batches marked "before upgrade" were committed before the program was last deployed, in slot ${l.program_deployed_slot.toLocaleString("en")}. Nothing on chain shows that the deploy left them unchanged, so they fail verification and are left out of the score.</p>` : ""}
   ${l.batches.some(unproven) ? `<p class="small muted">Batches marked "launch times unproven" were committed before each forecast named the transaction that created its pool on mainnet, so their launch times can't be checked. They fail verification and are left out of the score.</p>` : ""}
+  ${l.batches.some(late) ? `<p class="small muted">Batches marked "committed late" hold a pool that was created on mainnet more than 23 hours before the commit, so its 24-hour outcome could already be seen when its forecast was committed. They fail verification and are left out of the score.</p>` : ""}
   <section class="card"><p><button class="primary" id="verify-all">Verify the whole record</button></p><div id="result"></div></section>
   <section class="card"><table><thead><tr><th>Batch</th><th>Committed</th><th class="num">Forecasts</th><th>Outcomes recorded</th><th>Transaction</th></tr></thead><tbody>${[...l.batches]
     .reverse()
     .map(
       (b) =>
-        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a>${early(b) ? ' <span class="badge unresolved">before upgrade</span>' : unproven(b) ? ' <span class="badge unresolved">launch times unproven</span>' : ""}</td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
+        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a>${early(b) ? ' <span class="badge unresolved">before upgrade</span>' : unproven(b) ? ' <span class="badge unresolved">launch times unproven</span>' : late(b) ? ' <span class="badge unresolved">committed late</span>' : ""}</td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
     )
     .join("")}</tbody></table></section>`;
   view.querySelector("#verify-all").addEventListener("click", () => runVerifyAll(l));
