@@ -1,4 +1,4 @@
-import { DEVNET_RPC, MAINNET_RPC, verifyBatch, verifyRecord, proofFor, hex } from "./actuary-verify.js";
+import { DEVNET_RPC, BROWSER_MAINNET_RPC, verifyBatch, verifyRecord, proofFor, hex } from "./actuary-verify.js";
 
 const view = document.getElementById("view");
 const cache = new Map();
@@ -31,13 +31,13 @@ const ext = (href, text, cls = "") => `<a href="${href}" target="_blank" rel="no
 const label = (r) => esc(r.symbol || r.name || short(r.pool));
 const yn = (v) => (v ? "yes" : "no");
 const readerRpc = () => localStorage.getItem("actuary.rpc") || DEVNET_RPC;
-const readerMainnetRpc = () => localStorage.getItem("actuary.mainnetRpc") || MAINNET_RPC;
+const readerMainnetRpc = () => localStorage.getItem("actuary.mainnetRpc") || BROWSER_MAINNET_RPC;
 const checkList = (checks) =>
   `<ul class="checks">${checks.map((c) => `<li class="${c.ok === false ? "fail" : c.ok === null ? "note" : ""}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
 const rpcNote = (what, launches) =>
   `<p class="small muted">${what} from ${esc(readerRpc())} (<a href="#" id="rpc">use another</a>), and ${launches} from ${esc(readerMainnetRpc())} (<a href="#" id="mainnet-rpc">use another</a>). The program and ledger it checks against are fixed in actuary-verify.js, not read from the published files.</p>`;
 function bindRpc(rerun) {
-  for (const [id, key, cluster, fallback] of [["rpc", "actuary.rpc", "devnet", DEVNET_RPC], ["mainnet-rpc", "actuary.mainnetRpc", "mainnet", MAINNET_RPC]])
+  for (const [id, key, cluster, fallback] of [["rpc", "actuary.rpc", "devnet", DEVNET_RPC], ["mainnet-rpc", "actuary.mainnetRpc", "mainnet", BROWSER_MAINNET_RPC]])
     view.querySelector(`#${id}`)?.addEventListener("click", (e) => {
       e.preventDefault();
       const url = prompt(`Solana ${cluster} RPC endpoint to check against:`, localStorage.getItem(key) || fallback);

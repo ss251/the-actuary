@@ -10,7 +10,8 @@ export const PINNED = {
   ledger: "r71NkzWNp68nKF1YCt5ja4WoHcub9tgmhqmsYy7QYUj",
 };
 export const DEVNET_RPC = "https://api.devnet.solana.com";
-export const MAINNET_RPC = "https://solana-rpc.publicnode.com";
+export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+export const BROWSER_MAINNET_RPC = "https://solana-rpc.publicnode.com";
 const MAINNET_GAP_MS = 1100;
 export const HORIZONS = [24, 72];
 export const EDGES_BP = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
@@ -210,13 +211,21 @@ function pick(items, k) {
   return a.slice(0, k);
 }
 
+const firstKept = new Map();
+
 // Reads a leaf's created_sig from mainnet and returns why it does not back the leaf's launch time, or null when it
 // does: the transaction succeeded, took the pool account from no balance to a balance (it created the account), and
-// its block time is the leaf's created_at.
+// its block time is the leaf's created_at. It throws instead when the transaction is missing and the launch is older
+// than the first block the RPC keeps, since such an RPC cannot say whether the transaction exists.
 export async function launchProblem(rpcUrl, leaf) {
   if (typeof leaf.created_sig !== "string") return "the leaf names no creation transaction";
   const t = await rpc(rpcUrl, "getTransaction", [leaf.created_sig, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
-  if (!t) return "no such transaction on mainnet";
+  if (!t) {
+    if (!firstKept.has(rpcUrl)) firstKept.set(rpcUrl, rpc(rpcUrl, "getFirstAvailableBlock", []).then((slot) => (slot ? rpc(rpcUrl, "getBlockTime", [slot]) : 0)).catch(() => 0));
+    const since = await firstKept.get(rpcUrl);
+    if (leaf.created_at < since) throw Object.assign(new Error(`it keeps transactions only from ${new Date(since * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`), { beforeHistory: true });
+    return "no such transaction on mainnet";
+  }
   if (t.meta?.err) return "the transaction failed";
   const keys = [...t.transaction.message.accountKeys, ...(t.meta?.loadedAddresses?.writable ?? []), ...(t.meta?.loadedAddresses?.readonly ?? [])];
   const i = keys.indexOf(leaf.pool);
@@ -394,7 +403,7 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
       const wait = nextAt - Date.now();
       nextAt = Math.max(nextAt, Date.now()) + MAINNET_GAP_MS;
       if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
-      const why = await launchProblem(mainnetRpc, l).catch((e) => void unread.push(e.message));
+      const why = await launchProblem(mainnetRpc, l).catch((e) => void unread.push(e));
       if (why) wrongLaunch.push(`${l.pool}: ${why}`);
       onLaunch(++launchesRead, sampled.length);
     });
@@ -406,7 +415,7 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
       : wrongLaunch.length
         ? `${wrongLaunch.length} of ${sampled.length} do not: ${wrongLaunch.slice(0, 2).join("; ")}`
         : unread.length
-          ? `${unread.length} of ${sampled.length} could not be read from ${mainnetRpc} (${unread[0]}); try again later or use another mainnet RPC`
+          ? `${unread.length} of ${sampled.length} could not be read from ${mainnetRpc} (${unread[0].message}); ${unread.every((e) => e.beforeHistory) ? "use an archival mainnet RPC, such as the one npm run verify reads by default" : "try again later or use another mainnet RPC"}`
           : `${sampled.length} read from ${mainnetRpc}`,
   );
   const lead = firstWindowLead(leaves, b.committedAt);
