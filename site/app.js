@@ -28,7 +28,9 @@ const nowS = () => Math.floor(Date.now() / 1000);
 const short = (a) => (a && a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : (a ?? ""));
 const explorer = (kind, id, cluster) => `https://explorer.solana.com/${kind}/${id}${cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`}`;
 const ext = (href, text, cls = "") => `<a href="${href}" target="_blank" rel="noopener" class="${cls}">${text}</a>`;
-const label = (r) => esc(r.symbol || r.name || short(r.pool));
+const slur = /n[i1]gg|f[a@]gg|k[i1]ke\b|ch[i1]nk|\bsp[i1]c\b|retard|tr[a@]nn(y|ie)|\bcoons?\b|wetback|\bg[o0]{2}k/i;
+const shown = (name) => (name && !slur.test(name) ? name : "");
+const label = (r) => esc(shown(r.symbol) || shown(r.name) || short(r.pool));
 const yn = (v) => (v ? "yes" : "no");
 const readerRpc = () => localStorage.getItem("actuary.rpc") || DEVNET_RPC;
 const readerMainnetRpc = () => localStorage.getItem("actuary.mainnetRpc") || BROWSER_MAINNET_RPC;
@@ -280,7 +282,7 @@ async function forecastView(batchId, i) {
   const lead = r.created_at + 23 * 3600 - b.committed_at;
   const inp = r.inputs;
   view.innerHTML = `<p class="small"><a href="#/batch/${batchId}">← Batch #${batchId}</a></p>
-  <h1>${label(r)} <span class="muted" style="font-weight:400">${esc(r.name ?? "")}</span></h1>
+  <h1>${label(r)} <span class="muted" style="font-weight:400">${esc(shown(r.name))}</span></h1>
   <p class="lede">${esc(r.dex)} pool launched ${utc(r.created_at)}${r.created_sig ? ` (${ext(explorer("tx", r.created_sig, "mainnet-beta"), "creation transaction")})` : ""}. ${r.cohort === "active1h" ? "Sampled at about one hour old, because it was still trading." : "Sampled at launch."}</p>
   <div class="big">
     <div><span class="muted">Chance it is still trading 24 hours after launch</span><b>${pctBp(r.p24)}</b>${badge(r, 24)}${outcomeText(r, 24)}</div>
@@ -315,7 +317,7 @@ async function binView(h, k) {
     .sort((a, c) => c[3] - a[3])
     .map(
       ([batch, i, symbol, p, alive]) =>
-        `<tr><td><a href="#/forecast/${batch}/${i}">${esc(symbol || `batch ${batch}, forecast ${i + 1}`)}</a></td><td class="num">${pctBp(p)}</td><td>${alive ? '<span class="badge alive">still trading</span>' : '<span class="badge dead">stopped</span>'}</td></tr>`,
+        `<tr><td><a href="#/forecast/${batch}/${i}">${esc(shown(symbol) || `batch ${batch}, forecast ${i + 1}`)}</a></td><td class="num">${pctBp(p)}</td><td>${alive ? '<span class="badge alive">still trading</span>' : '<span class="badge dead">stopped</span>'}</td></tr>`,
     )
     .join("")}</tbody></table></section>`;
 }
