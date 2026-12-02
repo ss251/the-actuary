@@ -1,0 +1,60 @@
+{
+  "name": "actuary-v0",
+  "features": [
+    "bias",
+    "traded_m5",
+    "traded_m15",
+    "traded_m30",
+    "vol_first_hour_ge_1k",
+    "vol_first_hour_ge_10k",
+    "vol_first_hour_ge_100k"
+  ],
+  "horizons": {
+    "h24": {
+      "coefE6": [
+        -5152097,
+        510968,
+        806239,
+        850735,
+        983917,
+        988380,
+        -128247
+      ],
+      "trainedOn": {
+        "source": "CoinGecko new_pools pages, Solana pools aged 24.0-24.6 h on 2 Dec 2026, with 1-minute OHLCV for each pool's first hour",
+        "method": "ridge logistic regression, penalty chosen by 5-fold cross-validated log loss",
+        "n": 1002,
+        "alive": 15,
+        "aliveThroughMigration": 3,
+        "lambdaE3": 3000,
+        "cvBrierE6": 13926,
+        "baseRateBrierE6": 14746,
+        "cvAucE4": 8898
+      }
+    },
+    "h72": {
+      "coefE6": [
+        -6422257,
+        510968,
+        806239,
+        850735,
+        983917,
+        988380,
+        -128247
+      ],
+      "trainedOn": {
+        "source": "CoinGecko megafilter, Solana pools aged 72-73 h on 2 Dec 2026, with 1-minute OHLCV for each pool's first hour",
+        "method": "the 24-hour coefficients with the intercept moved so the mean forecast on this sample equals its observed 72-hour survival rate",
+        "n": 618,
+        "alive": 4,
+        "aliveThroughMigration": 2,
+        "interceptShiftE6": -1270160,
+        "inSampleBrierE6": 6613,
+        "baseRateBrierE6": 6431
+      }
+    }
+  },
+  "outcome": "A pool is alive at H hours if CoinGecko reports at least one trade (buy or sell) in the pool during the 60 minutes before a check made at H hours after the pool was created, normally within 20 minutes after H. If a launchpad bonding-curve pool has completed and migrated, trades in its destination pool count instead. A pool CoinGecko no longer returns, or a check that was not made within the window, is left unresolved and excluded from scores.",
+  "inputs": "Inputs are read from CoinGecko's pool data in a snapshot taken about 60 minutes after the pool was created, and never more than 15 minutes late: whether the pool had any trade in the last 5, 15 and 30 minutes, and its USD volume since it was created, rounded to whole dollars (CoinGecko's 6-hour volume window, which covers the whole life of a pool this young). Volume enters as three steps: at least $1,000, at least $10,000 and at least $100,000. In the training backfill the same inputs were rebuilt from the pool's 1-minute OHLCV candles for its first 60 minutes.",
+  "createdAt": "2026-12-02T14:57Z"
+}

@@ -2,6 +2,7 @@ import {
   Connection,
   Keypair,
   PublicKey,
+  SYSVAR_CLOCK_PUBKEY,
   SystemProgram,
   Transaction,
   TransactionInstruction,
@@ -107,6 +108,12 @@ export class Chain {
     const acc = await this.conn.getAccountInfo(this.ledger);
     if (!acc) return null;
     return { batchCount: Number(acc.data.readBigUInt64LE(40)), modelCount: acc.data.readUInt32LE(48) };
+  }
+
+  async clockNow(): Promise<number> {
+    const acc = await this.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY);
+    if (!acc) throw new Error("clock sysvar missing");
+    return Number(acc.data.readBigInt64LE(32));
   }
 
   async modelRegistered(hash: Buffer): Promise<boolean> {

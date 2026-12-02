@@ -32,6 +32,13 @@ export const config = {
     everySec: 20 * 60,
     pages: [1, 2],
   },
+  activeScan: {
+    everySec: 20 * 60,
+    pages: 12,
+    targetAgeSec: 61 * 60,
+    minAgeSec: 60 * 60,
+    maxAgeSec: 72 * 60,
+  },
   checkpoints: [
     { name: "h1", offsetSec: 3600, toleranceSec: 150, maxLateSec: 30 * 60, tokenInfo: true },
     { name: "h6", offsetSec: 6 * 3600, toleranceSec: 20 * 60, maxLateSec: 3 * 3600, tokenInfo: false },

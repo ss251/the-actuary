@@ -22,7 +22,7 @@ const log = (msg: string, extra: Record<string, unknown> = {}) =>
 
 const q = {
   insertPool: db.prepare(
-    "INSERT OR IGNORE INTO pools (pool, mint, base_mint, quote_mint, dex, name, symbol, created_at, discovered_at, poll_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO pools (pool, mint, base_mint, quote_mint, dex, name, symbol, created_at, discovered_at, poll_id, cohort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ),
   insertSnap: db.prepare(
     "INSERT OR REPLACE INTO snapshots (pool, checkpoint, source, due_at, taken_at, status, data) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -77,7 +77,7 @@ async function discover() {
       const mint = base && MAJORS.has(base) && quote && !MAJORS.has(quote) ? quote : base;
       if (!mint || !a?.address) return;
       const token = included.get(`${NET}_${mint}`)?.attributes ?? null;
-      const r = q.insertPool.run(a.address, mint, base, quote, rel.dex?.data?.id ?? null, a.name ?? null, token?.symbol ?? null, created[i], t, pollId);
+      const r = q.insertPool.run(a.address, mint, base, quote, rel.dex?.data?.id ?? null, a.name ?? null, token?.symbol ?? null, created[i], t, pollId, "birth");
       if (!r.changes) return;
       n++;
       q.insertSnap.run(a.address, "discovery", "new_pools", created[i], t, "ok", JSON.stringify({ attributes: a, relationships: rel, token }));
@@ -87,6 +87,55 @@ async function discover() {
   });
   const span = Math.max(...created) - Math.min(...created);
   log("discovery", { seen: items.length, fresh, spanSec: span, newest: new Date(Math.max(...created) * 1000).toISOString() });
+}
+
+let scanPage = 110;
+
+async function scanActive() {
+  const { pages, targetAgeSec, minAgeSec, maxAgeSec } = config.activeScan;
+  if (cg.callsToday() >= config.budget.softDailyCalls) return log("active scan skipped for budget");
+  const fetchPage = (n: number) =>
+    cg.get(`/onchain/networks/${NET}/new_pools?page=${n}&include=base_token,quote_token,dex`, "scan_new_pools");
+  const ageOf = (it: any, t: number) => t - Math.floor(Date.parse(it.attributes?.pool_created_at) / 1000);
+  let first: any = null;
+  for (let i = 0; i < 4; i++) {
+    first = await fetchPage(scanPage);
+    const t = nowS();
+    const ages = (first.data ?? []).map((it: any) => ageOf(it, t)).sort((a: number, b: number) => a - b);
+    if (ages.length < 2) break;
+    const off = Math.round((targetAgeSec - ages[0]) / Math.max(5, ages[ages.length - 1] - ages[0]));
+    if (Math.abs(off) <= 1) break;
+    scanPage = Math.max(1, scanPage + off);
+  }
+  const responses = [first];
+  for (let k = 1; k < pages; k++) responses.push(await fetchPage(scanPage + k));
+  const items: any[] = [];
+  const included = new Map<string, any>();
+  for (const j of responses) {
+    for (const it of j?.data ?? []) items.push(it);
+    for (const inc of j?.included ?? []) included.set(inc.id, inc);
+  }
+  const t = nowS();
+  const kept = tx(db, () => {
+    let n = 0;
+    for (const it of items) {
+      const a = it.attributes;
+      const age = ageOf(it, t);
+      if (!a?.address || !(age >= minAgeSec && age <= maxAgeSec) || tradesIn(a, "m30") === 0) continue;
+      const rel = it.relationships ?? {};
+      const base = stripNet(rel.base_token?.data?.id);
+      const quote = stripNet(rel.quote_token?.data?.id);
+      const mint = base && MAJORS.has(base) && quote && !MAJORS.has(quote) ? quote : base;
+      if (!mint) continue;
+      const token = included.get(`${NET}_${mint}`)?.attributes ?? null;
+      const r = q.insertPool.run(a.address, mint, base, quote, rel.dex?.data?.id ?? null, a.name ?? null, token?.symbol ?? null, t - age, t, null, "active1h");
+      if (!r.changes) continue;
+      n++;
+      q.insertSnap.run(a.address, "scan", "new_pools", t, t, "ok", JSON.stringify({ attributes: a, relationships: rel, token }));
+    }
+    return n;
+  });
+  log("active scan", { page: scanPage, seen: items.length, kept });
 }
 
 async function getMulti(prefix: string, ids: string[], endpoint: string): Promise<Map<string, any>> {
@@ -204,6 +253,7 @@ async function main() {
   q.setMeta.run("started_at", String(nowS()));
   log("collector started", { db: config.dbPath, cluster: config.cluster, callsToday: cg.callsToday() });
   let nextDiscovery = Number((q.getMeta.get("next_discovery") as { v: string } | undefined)?.v ?? 0);
+  let nextScan = Number((q.getMeta.get("next_scan") as { v: string } | undefined)?.v ?? 0);
   while (!stopping) {
     try {
       if (nowS() >= nextDiscovery) {
@@ -213,6 +263,15 @@ async function main() {
       }
     } catch (e) {
       log("discovery failed", { error: e instanceof Error ? e.message : String(e) });
+    }
+    try {
+      if (nowS() >= nextScan) {
+        nextScan = nowS() + config.activeScan.everySec;
+        q.setMeta.run("next_scan", String(nextScan));
+        await scanActive();
+      }
+    } catch (e) {
+      log("active scan failed", { error: e instanceof Error ? e.message : String(e) });
     }
     for (const cp of config.checkpoints) {
       try {

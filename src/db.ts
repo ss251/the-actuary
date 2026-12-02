@@ -20,7 +20,8 @@ export function openDb(path: string): DatabaseSync {
       symbol TEXT,
       created_at INTEGER NOT NULL,
       discovered_at INTEGER NOT NULL,
-      poll_id INTEGER
+      poll_id INTEGER,
+      cohort TEXT NOT NULL DEFAULT 'birth'
     );
     CREATE INDEX IF NOT EXISTS pools_created ON pools(created_at);
     CREATE INDEX IF NOT EXISTS pools_mint ON pools(mint);
@@ -71,6 +72,8 @@ export function openDb(path: string): DatabaseSync {
       v TEXT NOT NULL
     );
   `);
+  const poolCols = (db.prepare("PRAGMA table_info(pools)").all() as { name: string }[]).map((c) => c.name);
+  if (!poolCols.includes("cohort")) db.exec("ALTER TABLE pools ADD COLUMN cohort TEXT NOT NULL DEFAULT 'birth'");
   return db;
 }
 

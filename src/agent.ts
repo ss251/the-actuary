@@ -68,7 +68,7 @@ function makeForecasts(now: number): number {
   );
   tx(db, () => {
     for (const r of rows) {
-      const inputs = inputsFromPool(JSON.parse(r.data).attributes, r.dex ?? "other");
+      const inputs = inputsFromPool(JSON.parse(r.data).attributes);
       const p24 = toBasisPoints(predict(model, "h24", inputs));
       const p72 = Math.min(p24, toBasisPoints(predict(model, "h72", inputs)));
       const leaf = {
@@ -81,6 +81,7 @@ function makeForecasts(now: number): number {
         forecast_at: now,
         p24_bp: p24,
         p72_bp: p72,
+        inputs,
         model: mhash,
       };
       insert.run(r.pool, r.mint, r.dex, r.created_at, r.taken_at, now, p24, p72, mhash, JSON.stringify(inputs), canonical(leaf), leafHash(leaf).toString("hex"));
@@ -118,6 +119,7 @@ async function commitPending(chain: Chain) {
   const root = rootOf(buildTree(pending.map((p) => Buffer.from(p.leaf_hash, "hex"))));
   const windowStart = Math.min(...pending.map((p) => p.forecast_at));
   const windowEnd = Math.max(...pending.map((p) => p.forecast_at));
+  for (let i = 0; i < 60 && (await chain.clockNow()) < windowEnd; i++) await new Promise((r) => setTimeout(r, 2000));
   tx(db, () => {
     db.prepare("INSERT INTO batches (batch_id, cluster, root, count, window_start, window_end, model_hash, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'sending')").run(batchId, config.cluster, root.toString("hex"), pending.length, windowStart, windowEnd, mhash);
     const upd = db.prepare("UPDATE forecasts SET batch_id = ?, leaf_index = ? WHERE pool = ?");
