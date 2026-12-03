@@ -1,4 +1,4 @@
-import { DEVNET_RPC, BROWSER_MAINNET_RPC, verifyBatch, verifyRecord, proofFor, hex } from "./actuary-verify.js";
+import { DEVNET_RPC, BROWSER_MAINNET_RPC, ARCHIVE_RPC, ARCHIVE_PER_MINUTE, verifyBatch, verifyRecord, proofFor, hex } from "./actuary-verify.js";
 
 const view = document.getElementById("view");
 const cache = new Map();
@@ -37,7 +37,7 @@ const readerMainnetRpc = () => localStorage.getItem("actuary.mainnetRpc") || BRO
 const checkList = (checks) =>
   `<ul class="checks">${checks.map((c) => `<li class="${c.ok === false ? "fail" : c.ok === null ? "note" : ""}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
 const rpcNote = (what, launches) =>
-  `<p class="small muted">${what} from ${esc(readerRpc())} (<a href="#" id="rpc">use another</a>), and ${launches} from ${esc(readerMainnetRpc())} (<a href="#" id="mainnet-rpc">use another</a>). The program and ledger it checks against are fixed in actuary-verify.js, not read from the published files.</p>`;
+  `<p class="small muted">${what} from ${esc(readerRpc())} (<a href="#" id="rpc">use another</a>), and ${launches} from ${esc(readerMainnetRpc())} (<a href="#" id="mainnet-rpc">use another</a>), or, for pools that endpoint keeps no record of, from Tatum's archive at ${esc(ARCHIVE_RPC)}, which allows ${ARCHIVE_PER_MINUTE} reads a minute without a key. The program and ledger it checks against are fixed in actuary-verify.js, not read from the published files.</p>`;
 function bindRpc(rerun) {
   for (const [id, key, cluster, fallback] of [["rpc", "actuary.rpc", "devnet", DEVNET_RPC], ["mainnet-rpc", "actuary.mainnetRpc", "mainnet", BROWSER_MAINNET_RPC]])
     view.querySelector(`#${id}`)?.addEventListener("click", (e) => {
@@ -176,15 +176,17 @@ async function runVerifyAll(l) {
       summary: await get("summary.json"),
       rpc: readerRpc(),
       mainnetRpc: readerMainnetRpc(),
+      archiveRpc: ARCHIVE_RPC,
       launches: 2,
       onBatch: (b, n) => (btn.textContent = `Checked ${b.id + 1} of ${n} batches…`),
     });
     out.innerHTML =
       checkList(checks) +
       rpcNote("Every batch account, the program and every commit transaction were read", "the creation transactions of two pools per batch, picked at random in your browser,") +
-      '<p class="small muted">Verify on a batch checks the creation transaction of every pool in it.</p>';
+      '<p class="small muted">Verify on a batch reads the creation transactions of 20 of its pools; npm run verify reads every one.</p>';
     bindRpc(() => runVerifyAll(l));
-    btn.textContent = `${batches.filter((b) => b.pass).length} of ${batches.length} batches pass${checks.every((c) => c.ok !== false) ? "" : "; see below"}`;
+    const unchecked = batches.filter((b) => b.checks.some((c) => c.unchecked)).length;
+    btn.textContent = `${batches.filter((b) => b.pass).length} of ${batches.length} batches pass${unchecked ? `, ${unchecked} without their launch times read here` : ""}${checks.every((c) => c.ok !== false) ? "" : "; see below"}`;
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
     btn.textContent = "Try again";
@@ -222,6 +224,7 @@ async function runVerify(b, i) {
     const { checks, levels } = await verifyBatch(b, await get(`models/${b.model_hash}.json`), {
       rpc: readerRpc(),
       mainnetRpc: readerMainnetRpc(),
+      archiveRpc: ARCHIVE_RPC,
       launches: 20,
       onLaunch: (k, n) => (btn.textContent = `Reading creation transactions on mainnet, ${k} of ${n}…`),
     });
@@ -232,7 +235,7 @@ async function runVerify(b, i) {
     }
     out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction", "the creation transactions of 20 pools, picked at random in your browser (npm run verify reads every one),") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
     bindRpc(() => runVerify(b, i));
-    btn.textContent = checks.every((c) => c.ok !== false) ? "All checks pass" : "Some checks failed";
+    btn.textContent = checks.some((c) => c.ok === false) ? "Some checks failed" : checks.some((c) => c.unchecked) ? "Checks pass; launch times not read here" : "All checks pass";
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
     btn.textContent = "Try again";
@@ -354,10 +357,10 @@ async function methodView() {
       <li>every batch on chain is published, and each pool is forecast once;</li>
       <li>each batch's leaves hash to the root in its account and in its commit transaction, and the program has not been redeployed since the commit;</li>
       <li>every forecast follows from its inputs under the committed model and was made inside the committed window;</li>
-      <li>every launch time is the block time of the transaction that created the pool on Solana mainnet (Verify the whole record reads two pools per batch, picked at random; Verify on a batch reads them all);</li>
+      <li>every launch time is the block time of the transaction that created the pool on Solana mainnet (Verify on a batch reads 20 pools picked at random, and Verify the whole record two per batch; pools from before the last day or so come from an archive that allows five reads a minute, so on an older batch fewer are read, and the result says how many);</li>
       <li>every outcome count and Brier score, and the scoreboard, follow from the published records.</li>
     </ul>
-    <p>The same checks run from the repository with <code>npm run verify -- --data &lt;this site's address&gt;/data/</code>.</p>
+    <p>The same checks run from the repository with <code>npm run verify -- --data &lt;this site's address&gt;/data/</code>, which reads every creation transaction from Solana's archival endpoint at a little under one a second; add <code>--launches 20</code> to read 20 per batch.</p>
     <p>They can't check what happened to the pools: outcomes are the agent's reading of CoinGecko's on-chain data. The program can still be upgraded; Verify shows by which key, and fails any batch committed before the last deploy.</p>
   </section>
   <section class="card"><h2>Limits</h2><ul>

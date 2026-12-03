@@ -12,6 +12,8 @@ export const PINNED = {
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 export const BROWSER_MAINNET_RPC = "https://solana-rpc.publicnode.com";
+export const ARCHIVE_RPC = "https://solana-mainnet.gateway.tatum.io";
+export const ARCHIVE_PER_MINUTE = 5;
 const MAINNET_GAP_MS = 1100;
 export const HORIZONS = [24, 72];
 export const EDGES_BP = [0, 50, 100, 200, 500, 1000, 2000, 3500, 5000, 10001];
@@ -181,16 +183,17 @@ const u64le = (n) => {
 export const ledgerAddress = (anchors = PINNED) => findPda([enc.encode("ledger"), unbase58(anchors.authority)], anchors.program);
 export const batchAddress = (id, anchors = PINNED) => findPda([enc.encode("batch"), unbase58(anchors.ledger), u64le(id)], anchors.program);
 
-async function rpc(url, method, params) {
+async function rpc(url, method, params, retries = 6) {
   for (let attempt = 0; ; attempt++) {
     const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
     const j = await r.json().catch(() => null);
-    if ((r.status === 429 || /too many requests/i.test(j?.error?.message ?? "")) && attempt < 6) {
+    const busy = r.status === 429 || /too many requests/i.test(j?.error?.message ?? "");
+    if (busy && attempt < retries) {
       await new Promise((ok) => setTimeout(ok, 500 * 2 ** attempt));
       continue;
     }
-    if (!j) throw new Error(`${method}: HTTP ${r.status}`);
-    if (j.error) throw new Error(`${method}: ${j.error.message}`);
+    if (j?.error) throw Object.assign(new Error(`${method}: ${j.error.message ?? j.error}`), { busy });
+    if (!r.ok || j?.result === undefined) throw Object.assign(new Error(`${method}: HTTP ${r.status}${typeof j?.message === "string" ? ` (${j.message.slice(0, 80)})` : ""}`), { busy });
     return j.result;
   }
 }
@@ -211,20 +214,60 @@ function pick(items, k) {
   return a.slice(0, k);
 }
 
+const utc = (time) => `${new Date(time * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+
+// The time from which an RPC keeps every transaction: 0 when it keeps them all, null when it cannot say. It reads the
+// block 18,000 slots (about an hour at mainnet's current pace) after the first one the RPC reports, because blocks at
+// that slot are often already being cleaned up, and the nodes behind one address disagree on it by minutes.
 const firstKept = new Map();
+const historyStart = (rpcUrl) => {
+  const hit = firstKept.get(rpcUrl);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.since;
+  const since = rpc(rpcUrl, "getFirstAvailableBlock", [])
+    .then(async (slot) => {
+      if (!slot) return 0;
+      for (const ahead of [18000, 18001, 36000, 36001]) {
+        const time = await rpc(rpcUrl, "getBlockTime", [slot + ahead]).catch(() => null);
+        if (time) return time;
+      }
+      return null;
+    })
+    .catch(() => null);
+  firstKept.set(rpcUrl, { at: Date.now(), since });
+  return since;
+};
+
+// Takes one of the archive's reads for this minute; the count is shared by every tab through localStorage where there is one.
+let archiveReads = [];
+const archiveSlot = () => {
+  const now = Date.now();
+  try {
+    const saved = JSON.parse(globalThis.localStorage.getItem("actuary.archiveReads"));
+    if (Array.isArray(saved)) archiveReads = saved;
+  } catch {}
+  archiveReads = archiveReads.filter((t) => now - t < 61_000);
+  if (archiveReads.length >= ARCHIVE_PER_MINUTE) return false;
+  archiveReads.push(now);
+  try {
+    globalThis.localStorage.setItem("actuary.archiveReads", JSON.stringify(archiveReads));
+  } catch {}
+  return true;
+};
 
 // Reads a leaf's created_sig from mainnet and returns why it does not back the leaf's launch time, or null when it
 // does: the transaction succeeded, took the pool account from no balance to a balance (it created the account), and
-// its block time is the leaf's created_at. It throws instead when the transaction is missing and the launch is older
-// than the first block the RPC keeps, since such an RPC cannot say whether the transaction exists.
-export async function launchProblem(rpcUrl, leaf) {
+// its block time is the leaf's created_at. It throws instead when the transaction is missing and the RPC cannot say
+// whether it exists: the launch is older than the blocks the RPC keeps, or the RPC cannot say which those are. An
+// archival RPC keeps every block, so a transaction missing there is missing. Retries are for refused reads.
+const NO_TX = "no such transaction on mainnet";
+export async function launchProblem(rpcUrl, leaf, { archival = false, retries = 6 } = {}) {
   if (typeof leaf.created_sig !== "string") return "the leaf names no creation transaction";
-  const t = await rpc(rpcUrl, "getTransaction", [leaf.created_sig, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }]);
+  const t = await rpc(rpcUrl, "getTransaction", [leaf.created_sig, { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" }], retries);
   if (!t) {
-    if (!firstKept.has(rpcUrl)) firstKept.set(rpcUrl, rpc(rpcUrl, "getFirstAvailableBlock", []).then((slot) => (slot ? rpc(rpcUrl, "getBlockTime", [slot]) : 0)).catch(() => 0));
-    const since = await firstKept.get(rpcUrl);
-    if (leaf.created_at < since) throw Object.assign(new Error(`it keeps transactions only from ${new Date(since * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`), { beforeHistory: true });
-    return "no such transaction on mainnet";
+    const since = archival ? 0 : await historyStart(rpcUrl);
+    if (since === null) throw new Error("it has no record of the transaction and cannot say how far back it keeps them");
+    if (leaf.created_at < since) throw Object.assign(new Error(`it keeps transactions only from about ${utc(since)}`), { beforeHistory: true });
+    return NO_TX;
   }
   if (t.meta?.err) return "the transaction failed";
   const keys = [...t.transaction.message.accountKeys, ...(t.meta?.loadedAddresses?.writable ?? []), ...(t.meta?.loadedAddresses?.readonly ?? [])];
@@ -344,8 +387,11 @@ export const firstWindowLead = (leaves, committedAt) => Math.min(...leaves.map((
 // inputs under the committed model and falls inside the committed window, every launch time is the block time of the
 // pool's creation transaction on mainnet (all of them, or `launches` picked at random, read a little under one a second,
 // a pace even Solana's own public endpoint answers), and every recorded outcome follows from one outcome record
-// per forecast. A creation transaction that cannot be read fails the launch check rather than the whole run.
-export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", onLaunch = () => {}, anchors = PINNED, program = null } = {}) {
+// per forecast. A creation transaction that cannot be read fails the launch check rather than the whole run. With an
+// archiveRpc, a pool created before the blocks mainnetRpc keeps, or one mainnetRpc has no record of or cannot read, is
+// read from the archive instead, at most ARCHIVE_PER_MINUTE a minute. Pools past that limit, or that the archive does not
+// answer, are left unread and the check says how many; when none could be read, the launch check is a note, not a pass.
+export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, archiveRpc = null, launches = "all", onLaunch = () => {}, anchors = PINNED, program = null } = {}) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
   const note = (name, detail = "") => checks.push({ name, ok: null, detail });
@@ -394,30 +440,57 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
   );
   const unnamed = leaves.filter((l) => typeof l.created_sig !== "string").length;
   const sampled = launches === "all" ? leaves : pick(leaves, launches);
+  const since = archiveRpc && !unnamed ? await historyStart(mainnetRpc) : 0;
   const wrongLaunch = [];
   const unread = [];
+  const readFrom = new Map();
   let launchesRead = 0;
+  let skipped = 0;
+  let archiveError = null;
   let nextAt = 0;
+  const readLaunch = (url, l, options) => launchProblem(url, l, options).then((why) => ({ url, why }), (error) => ({ url, error }));
   if (!unnamed)
     await each(sampled, 2, async (l) => {
-      const wait = nextAt - Date.now();
-      nextAt = Math.max(nextAt, Date.now()) + MAINNET_GAP_MS;
-      if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
-      const why = await launchProblem(mainnetRpc, l).catch((e) => void unread.push(e));
-      if (why) wrongLaunch.push(`${l.pool}: ${why}`);
+      let r = null;
+      if (!(l.created_at < (since ?? 0))) {
+        const wait = nextAt - Date.now();
+        nextAt = Math.max(nextAt, Date.now()) + MAINNET_GAP_MS;
+        if (wait > 0) await new Promise((ok) => setTimeout(ok, wait));
+        r = await readLaunch(mainnetRpc, l);
+      }
+      if (archiveRpc && (!r || r.error || r.why === NO_TX)) {
+        if (!archiveSlot()) return void skipped++;
+        r = await readLaunch(archiveRpc, l, { archival: true, retries: 0 });
+        if (r.error) {
+          archiveError = r.error;
+          return void skipped++;
+        }
+      }
+      if (r.error) unread.push(Object.assign(r.error, { url: r.url }));
+      else if (r.why) wrongLaunch.push(`${l.pool}: ${r.why}`);
+      readFrom.set(r.url, (readFrom.get(r.url) ?? 0) + 1);
       onLaunch(++launchesRead, sampled.length);
     });
-  check(
-    launches === "all" ? "every launch time is the block time of the transaction that created the pool on mainnet" : `the launch times of ${sampled.length} pools picked at random match the transactions that created them on mainnet`,
-    !unnamed && wrongLaunch.length === 0 && unread.length === 0,
-    unnamed
-      ? `${unnamed} of ${leaves.length} leaves name no creation transaction`
-      : wrongLaunch.length
-        ? `${wrongLaunch.length} of ${sampled.length} do not: ${wrongLaunch.slice(0, 2).join("; ")}`
-        : unread.length
-          ? `${unread.length} of ${sampled.length} could not be read from ${mainnetRpc} (${unread[0].message}); ${unread.every((e) => e.beforeHistory) ? "use an archival mainnet RPC, such as the one npm run verify reads by default" : "try again later or use another mainnet RPC"}`
-          : `${sampled.length} read from ${mainnetRpc}`,
-  );
+  const read = sampled.length - skipped;
+  if (!unnamed && read === 0 && skipped)
+    checks.push({
+      name: "launch times not checked in this browser",
+      ok: null,
+      unchecked: true,
+      detail: `the ${skipped} pools picked need the archive at ${archiveRpc}${since ? `, as ${mainnetRpc} keeps blocks only from about ${utc(since)}` : ""}, which answers ${ARCHIVE_PER_MINUTE} reads a minute without a key${archiveError ? ` and said "${archiveError.message}"` : ""}; try again in a minute, or run npm run verify, which reads every one`,
+    });
+  else
+    check(
+      read === leaves.length ? "every launch time is the block time of the transaction that created the pool on mainnet" : `the launch times of ${read} pools picked at random match the transactions that created them on mainnet`,
+      !unnamed && wrongLaunch.length === 0 && unread.length === 0,
+      unnamed
+        ? `${unnamed} of ${leaves.length} leaves name no creation transaction`
+        : wrongLaunch.length
+          ? `${wrongLaunch.length} of ${read} do not: ${wrongLaunch.slice(0, 2).join("; ")}`
+          : unread.length
+            ? `${unread.length} of ${read} could not be read from ${unread[0].url} (${unread[0].message}); ${unread.every((e) => e.beforeHistory) ? "use an archival mainnet RPC, such as the one npm run verify reads by default" : "try again later or use another mainnet RPC"}`
+            : [...readFrom].map(([u, n]) => `${n} read from ${u}`).join(", ") + (skipped ? `; ${skipped} more picked were left unread, as the archive answers ${ARCHIVE_PER_MINUTE} reads a minute without a key${archiveError ? ` and said "${archiveError.message}"` : ""}` : ""),
+    );
   const lead = firstWindowLead(leaves, b.committedAt);
   check("committed before any 24-hour outcome window opened", lead > 0, lead > 0 ? `${(lead / 3600).toFixed(1)} h before the first window` : `${(-lead / 3600).toFixed(1)} h after the first window opened`);
   const forecasts = new Map(leaves.map((l) => [l.pool, l]));
@@ -454,9 +527,9 @@ export async function verifyBatch(file, model, { rpc: rpcUrl = DEVNET_RPC, mainn
 }
 
 // Checks the whole record: the pinned ledger account, every batch number below its batch_count published and passing
-// verifyBatch (with `launches` passed through), nothing listed beyond it, one forecast per pool across the ledger, and
+// verifyBatch (with `launches` and `archiveRpc` passed through), nothing listed beyond it, one forecast per pool across the ledger, and
 // the published scoreboard recomputed from the batches that pass.
-export async function verifyRecord({ loadBatch, loadModel, listed = [], summary = null, rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, launches = "all", anchors = PINNED, onBatch = () => {} }) {
+export async function verifyRecord({ loadBatch, loadModel, listed = [], summary = null, rpc: rpcUrl = DEVNET_RPC, mainnetRpc = MAINNET_RPC, archiveRpc = null, launches = "all", anchors = PINNED, onBatch = () => {} }) {
   const checks = [];
   const check = (name, ok, detail = "") => checks.push({ name, ok: Boolean(ok), detail });
   check("the ledger address is derived from the pinned authority", (await ledgerAddress(anchors)) === anchors.ledger, anchors.ledger);
@@ -474,7 +547,7 @@ export async function verifyRecord({ loadBatch, loadModel, listed = [], summary 
     if (file) {
       const model = await loadModel(file.model_hash).catch(() => null);
       result = model
-        ? await verifyBatch(file, model, { rpc: rpcUrl, mainnetRpc, launches, anchors, program }).catch((e) => ({ checks: [{ name: "the batch could be checked", ok: false, detail: e.message }] }))
+        ? await verifyBatch(file, model, { rpc: rpcUrl, mainnetRpc, archiveRpc, launches, anchors, program }).catch((e) => ({ checks: [{ name: "the batch could be checked", ok: false, detail: e.message }] }))
         : { checks: [{ name: "the model file is published", ok: false, detail: file.model_hash }] };
       for (const s of file.leaves) {
         const pool = JSON.parse(s).pool;
