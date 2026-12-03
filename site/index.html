@@ -3,34 +3,50 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>The Actuary: survival odds for new Solana pools</title>
-    <meta name="description" content="An agent that prices the odds that a new Solana pool is still trading 24 and 72 hours later, commits every forecast to Solana before the outcome, and is scored in public." />
-    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="fonts/source-serif-4-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <title>The Actuary: an hourly bill of survival for new Solana pools</title>
+    <meta
+      name="description"
+      content="Every hour The Actuary prices the odds that each new Solana pool is still trading 24 and 72 hours later, seals the forecasts on Solana before any outcome exists, and strikes each pool off the roll when it stops trading."
+    />
+    <link rel="preload" href="fonts/league-gothic-wdth.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/schibsted-grotesk-wght.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/fragment-mono.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
-    <header class="top">
-      <div class="top-in">
-        <a href="#/" class="brand"><span class="mark" aria-hidden="true"></span>The Actuary</a>
+    <a class="skip" href="#view">Skip to content</a>
+    <header class="mast">
+      <div class="mast-in">
+        <a href="#/" class="brand">The Actuary</a>
         <nav aria-label="Pages">
           <a href="#/">Scoreboard</a>
-          <a href="#/batches">Batches</a>
+          <a href="#/batches">Bills</a>
           <a href="#/method">Method</a>
         </nav>
+        <button type="button" class="search-toggle" id="search-toggle" aria-expanded="false" aria-controls="search" aria-label="Find a mint or pool">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="M13 13l5 5" stroke-linecap="square" /></svg>
+        </button>
         <form id="search" role="search">
-          <input name="q" placeholder="Search a mint or pool address" aria-label="Mint or pool address" autocomplete="off" autocapitalize="off" spellcheck="false" />
+          <label class="sr" for="search-q">Find a forecast by token mint or pool address</label>
+          <input id="search-q" name="q" type="search" placeholder="Mint or pool address" autocomplete="off" autocapitalize="off" spellcheck="false" />
         </form>
       </div>
     </header>
     <p id="live" class="sr" aria-live="polite"></p>
-    <main id="view"><p class="muted">Loading…</p></main>
-    <footer>
-      <div class="foot-in">
-        <a href="https://www.coingecko.com/en/api/" target="_blank" rel="noopener">Powered by CoinGecko API</a>
-        <span>On-chain data provided by GeckoTerminal</span>
-        <span>Forecasts are committed to Solana devnet. Nothing here is financial advice.</span>
+    <main id="view">
+      <div class="loading" role="status">
+        <p class="billhead"><span class="red">Hourly bill</span><span>Reading the ledger</span></p>
+        <div class="load-grid">
+          <p class="load-word">Reading the latest bill…</p>
+          <div class="load-roll" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+    </main>
+    <footer class="colophon">
+      <div class="colophon-in">
+        <p>Forecasts are sealed on Solana devnet before outcomes exist. Nothing here is financial advice.</p>
+        <p>Market data via <a href="https://www.coingecko.com/en/api/" target="_blank" rel="noopener">CoinGecko API</a> and GeckoTerminal. Set in League Gothic, Schibsted Grotesk and Fragment Mono (<a href="fonts/LICENSES.txt">SIL OFL</a>).</p>
       </div>
     </footer>
   </body>
