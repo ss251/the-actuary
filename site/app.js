@@ -34,8 +34,17 @@ const label = (r) => esc(shown(r.symbol) || shown(r.name) || short(r.pool));
 const yn = (v) => (v ? "yes" : "no");
 const readerRpc = () => localStorage.getItem("actuary.rpc") || DEVNET_RPC;
 const readerMainnetRpc = () => localStorage.getItem("actuary.mainnetRpc") || BROWSER_MAINNET_RPC;
+const pie = (bp) => `<i class="pie" style="--p:${(bp / 100).toFixed(2)}" aria-hidden="true"></i>`;
+const hashLike = /\b(?:[1-9A-HJ-NP-Za-km-z]{32,88}|[0-9a-f]{40,})\b/g;
+const detailHtml = (d) => esc(d).replace(hashLike, (m) => `<code title="${m}">${m.slice(0, 6)}…${m.slice(-6)}</code>`);
 const checkList = (checks) =>
-  `<ul class="checks">${checks.map((c) => `<li class="${c.ok === false ? "fail" : c.ok === null ? "note" : ""}">${esc(c.name)}${c.detail ? ` <span class="small muted mono">${esc(c.detail)}</span>` : ""}</li>`).join("")}</ul>`;
+  `<ul class="checks">${checks
+    .map((c) => {
+      const kind = c.ok === false ? "fail" : c.ok === null ? "note" : "pass";
+      return `<li class="${kind}"><span class="icon" aria-hidden="true"></span><div><span class="name"><span class="sr">${{ pass: "Passed", fail: "Failed", note: "Note" }[kind]}: </span>${esc(c.name)}</span>${c.detail ? `<span class="detail">${detailHtml(c.detail)}</span>` : ""}</div></li>`;
+    })
+    .join("")}</ul>`;
+const statusLine = (kind, text) => `<p class="status ${kind}" role="status">${esc(text)}</p>`;
 const rpcNote = (what, launches) =>
   `<p class="small muted">${what} from ${esc(readerRpc())} (<a href="#" id="rpc">use another</a>), and ${launches} from ${esc(readerMainnetRpc())} (<a href="#" id="mainnet-rpc">use another</a>), or, for pools that endpoint keeps no record of, from Tatum's archive at ${esc(ARCHIVE_RPC)}, which allows ${ARCHIVE_PER_MINUTE} reads a minute without a key. The program and ledger it checks against are fixed in actuary-verify.js, not read from the published files.</p>`;
 function bindRpc(rerun) {
@@ -56,7 +65,7 @@ function badge(r, h) {
   if (o && o.status === "dead") return '<span class="badge dead">stopped</span>';
   if (o) return `<span class="badge unresolved" title="${esc(o.evidence?.reason)}">unresolved</span>`;
   const due = r.created_at + h * 3600;
-  return `<span class="badge pending">${due > nowS() ? `due in ${span(due - nowS())}` : "checking"}</span>`;
+  return `<span class="due">${due > nowS() ? `due in ${span(due - nowS())}` : "checking"}</span>`;
 }
 
 function outcomeText(r, h) {
@@ -70,10 +79,11 @@ function outcomeText(r, h) {
 
 function forecastTable(rows) {
   if (!rows.length) return '<p class="muted">No forecasts yet.</p>';
-  return `<table><thead><tr><th>Token</th><th class="hide-sm">DEX</th><th class="hide-sm">Launched</th><th class="num">24 h</th><th></th><th class="num">72 h</th><th></th></tr></thead><tbody>${rows
+  const prob = (r, h) => `<td class="num"><span class="prob"><span>${pie(r[`p${h}`])}${pctBp(r[`p${h}`])}</span>${badge(r, h)}</span></td>`;
+  return `<table><thead><tr><th>Token</th><th class="hide-sm">DEX</th><th class="hide-sm">Launched</th><th class="num">24 h</th><th class="num">72 h</th></tr></thead><tbody>${rows
     .map(
       (r) =>
-        `<tr><td><a href="#/forecast/${r.batch}/${r.i}">${label(r)}</a></td><td class="hide-sm">${esc(r.dex)}</td><td class="hide-sm">${utc(r.created_at)}</td><td class="num">${pctBp(r.p24)}</td><td>${badge(r, 24)}</td><td class="num">${pctBp(r.p72)}</td><td>${badge(r, 72)}</td></tr>`,
+        `<tr><td><a href="#/forecast/${r.batch}/${r.i}">${label(r)}</a></td><td class="hide-sm">${esc(r.dex)}</td><td class="hide-sm">${utc(r.created_at)}</td>${prob(r, 24)}${prob(r, 72)}</tr>`,
     )
     .join("")}</tbody></table>`;
 }
@@ -86,7 +96,7 @@ function chart(bins, ghost, h) {
   const maxV = Math.max(0.2, ...pts.map((b) => Math.max(b.mean, b.hi)), ...gh.map((b) => Math.max(b.meanForecast, b.observed)));
   const top = Math.min(1, Math.ceil(maxV * 10) / 10);
   const step = top <= 0.3 ? 0.05 : 0.1;
-  const [Wd, Ht, L, R, T, B] = [560, 460, 58, 18, 14, 50];
+  const [Wd, Ht, L, R, T, B] = matchMedia("(max-width: 600px)").matches ? [372, 340, 58, 12, 10, 48] : [560, 460, 58, 18, 14, 50];
   const x = (v) => (L + (v / top) * (Wd - L - R)).toFixed(1);
   const y = (v) => (Ht - B - (v / top) * (Ht - T - B)).toFixed(1);
   const ticks = [];
@@ -129,7 +139,7 @@ async function scoreboard() {
     <section class="card">
       <div class="chart-head"><h2>Calibration</h2><div class="toggle">${[24, 72].map((h) => `<button data-h="${h}">${h} hours</button>`).join(" ")}</div></div>
       <div id="chart"></div>
-      <div class="legend"><span><i style="background:var(--accent)"></i>Live forecasts (bar: 90% range)</span><span><i style="border:2px solid var(--ghost)"></i>Backfill check before launch</span><span>Dashed: perfect calibration</span></div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Live forecasts (bar: 90% range)</span><span><i style="border:2px solid var(--ghost)"></i>Backfill check before launch</span><span><i class="dash"></i>Perfect calibration</span></div>
       <p id="chart-note" class="small muted"></p>
     </section>
     <section>
@@ -139,7 +149,7 @@ async function scoreboard() {
         <div class="stat"><b>${pools.toLocaleString("en")}</b><span>pools tracked since 2 Dec</span></div>
         <div class="stat"><b>${(s.brier[24].n ?? 0).toLocaleString("en")}</b><span>forecasts resolved at 24 h</span></div>
       </div>
-      <div class="card" style="margin-top:12px">
+      <div class="card">
         <h2>Latest commit</h2>
         ${
           s.last_batch
@@ -180,15 +190,22 @@ async function runVerifyAll(l) {
       launches: 2,
       onBatch: (b, n) => (btn.textContent = `Checked ${b.id + 1} of ${n} batches…`),
     });
+    const unchecked = batches.filter((b) => b.checks.some((c) => c.unchecked)).length;
+    const passed = batches.filter((b) => b.pass).length;
+    const failed = checks.some((c) => c.ok === false);
     out.innerHTML =
+      statusLine(failed || passed < batches.length ? "fail" : unchecked ? "note" : "pass", `${passed} of ${batches.length} batches pass${unchecked ? `, ${unchecked} without their launch times read here` : ""}${failed ? "; see below" : ""}`) +
       checkList(checks) +
       rpcNote("Every batch account, the program and every commit transaction were read", "the creation transactions of two pools per batch, picked at random in your browser,") +
       '<p class="small muted">Verify on a batch reads the creation transactions of 20 of its pools; npm run verify reads every one.</p>';
+    out.closest("section")?.removeAttribute("hidden");
     bindRpc(() => runVerifyAll(l));
-    const unchecked = batches.filter((b) => b.checks.some((c) => c.unchecked)).length;
-    btn.textContent = `${batches.filter((b) => b.pass).length} of ${batches.length} batches pass${unchecked ? `, ${unchecked} without their launch times read here` : ""}${checks.every((c) => c.ok !== false) ? "" : "; see below"}`;
+    btn.textContent = "Verify again";
+    btn.className = "secondary";
+    btn.disabled = false;
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    out.closest("section")?.removeAttribute("hidden");
     btn.textContent = "Try again";
     btn.disabled = false;
   }
@@ -199,19 +216,22 @@ async function batchesView() {
   const early = (b) => l.program_deployed_slot && b.committed_slot <= l.program_deployed_slot;
   const unproven = (b) => !early(b) && !b.launch_proofs;
   const late = (b) => !early(b) && !unproven(b) && b.committed_in_time === false;
-  view.innerHTML = `<h1>Batches</h1>
-  <p class="lede">Each hour the agent commits one batch: the Merkle root of that hour's forecasts, written to its ledger on Solana ${esc(l.cluster)}. Ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}.</p>
-  ${l.batches.some(early) ? `<p class="small muted">Batches marked "before upgrade" were committed before the program was last deployed, in slot ${l.program_deployed_slot.toLocaleString("en")}. Nothing on chain shows that the deploy left them unchanged, so they fail verification and are left out of the score.</p>` : ""}
-  ${l.batches.some(unproven) ? `<p class="small muted">Batches marked "launch times unproven" were committed before each forecast named the transaction that created its pool on mainnet, so their launch times can't be checked. They fail verification and are left out of the score.</p>` : ""}
-  ${l.batches.some(late) ? `<p class="small muted">Batches marked "committed late" hold a pool that was created on mainnet more than 23 hours before the commit, so its 24-hour outcome could already be seen when its forecast was committed. They fail verification and are left out of the score.</p>` : ""}
-  <section class="card"><p><button class="primary" id="verify-all">Verify the whole record</button></p><div id="result"></div></section>
-  <section class="card"><table><thead><tr><th>Batch</th><th>Committed</th><th class="num">Forecasts</th><th>Outcomes recorded</th><th>Transaction</th></tr></thead><tbody>${[...l.batches]
+  const notes = [
+    [early, "before upgrade", `Committed before the program was last deployed, in slot ${(l.program_deployed_slot ?? 0).toLocaleString("en")}. Nothing on chain shows that the deploy left it unchanged, so it fails verification and is left out of the score.`],
+    [unproven, "launch times unproven", "Committed before each forecast named the transaction that created its pool on mainnet, so its launch times can't be checked. It fails verification and is left out of the score."],
+    [late, "committed late", "Holds a pool that was created on mainnet more than 23 hours before the commit, so that pool's 24-hour outcome could already be seen when its forecast was committed. It fails verification and is left out of the score."],
+  ].filter(([marked]) => l.batches.some(marked));
+  view.innerHTML = `<div class="page-head"><div><h1>Batches</h1>
+  <p class="lede">Each hour the agent commits one batch: the Merkle root of that hour's forecasts, written to its ledger on Solana ${esc(l.cluster)}. Ledger ${ext(explorer("address", l.ledger, l.cluster), short(l.ledger), "mono")}, program ${ext(explorer("address", l.program, l.cluster), short(l.program), "mono")}.</p></div><button class="primary" id="verify-all">Verify the whole record</button></div>
+  <section class="card" hidden><div id="result"></div></section>
+  <section class="card"><table><thead><tr><th>Batch</th><th>Committed</th><th class="num hide-sm">Forecasts</th><th>Outcomes recorded</th><th class="hide-sm">Transaction</th></tr></thead><tbody>${[...l.batches]
     .reverse()
     .map(
       (b) =>
-        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a>${early(b) ? ' <span class="badge unresolved">before upgrade</span>' : unproven(b) ? ' <span class="badge unresolved">launch times unproven</span>' : late(b) ? ' <span class="badge unresolved">committed late</span>' : ""}</td><td>${utc(b.committed_at)}</td><td class="num">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td>${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
+        `<tr><td><a href="#/batch/${b.batch_id}">#${b.batch_id}</a>${early(b) ? ' <span class="badge unresolved">before upgrade</span>' : unproven(b) ? ' <span class="badge unresolved">launch times unproven</span>' : late(b) ? ' <span class="badge unresolved">committed late</span>' : ""}</td><td>${utc(b.committed_at)}</td><td class="num hide-sm">${b.count}</td><td>${b.resolved.length ? b.resolved.map((h) => `${h} h`).join(", ") : '<span class="muted">not yet</span>'}</td><td class="hide-sm">${ext(explorer("tx", b.sig, l.cluster), short(b.sig), "mono")}</td></tr>`,
     )
-    .join("")}</tbody></table></section>`;
+    .join("")}</tbody></table></section>
+  ${notes.length ? `<div class="footnotes">${notes.map(([, name, text]) => `<p><span class="badge unresolved">${name}</span>${text}</p>`).join("")}</div>` : ""}`;
   view.querySelector("#verify-all").addEventListener("click", () => runVerifyAll(l));
 }
 
@@ -233,11 +253,16 @@ async function runVerify(b, i) {
       const proof = proofFor(levels, i).map(hex);
       html += `<p class="small">Merkle proof that this forecast is in the batch: its leaf hash <span class="mono">${hex(levels[0][i])}</span>, then ${proof.length} sibling hashes up to the root. Each step hashes a sorted pair, so the proof shows the forecast is in the batch, not where.</p><ol class="small mono proof">${proof.map((p) => `<li>${p}</li>`).join("")}</ol>`;
     }
-    out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction", "the creation transactions of 20 pools, picked at random in your browser (npm run verify reads every one),") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
+    const status = checks.some((c) => c.ok === false)
+      ? statusLine("fail", "Some checks failed")
+      : checks.some((c) => c.unchecked)
+        ? statusLine("note", "Checks pass; launch times not read, try again in a minute")
+        : statusLine("pass", "All checks pass");
+    out.innerHTML = status + html + rpcNote("This page read the batch account, the program and the commit transaction", "the creation transactions of 20 pools, picked at random in your browser (npm run verify reads every one),") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
     bindRpc(() => runVerify(b, i));
-    const retry = !checks.some((c) => c.ok === false) && checks.some((c) => c.unchecked);
-    btn.textContent = checks.some((c) => c.ok === false) ? "Some checks failed" : retry ? "Checks pass; launch times not read, try again in a minute" : "All checks pass";
-    btn.disabled = !retry;
+    btn.textContent = "Verify again";
+    btn.className = "secondary";
+    btn.disabled = false;
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
     btn.textContent = "Try again";
@@ -248,7 +273,7 @@ async function runVerify(b, i) {
 async function batchView(id) {
   const [l, b, rows] = await Promise.all([get("ledger.json"), get(`batches/${id}.json`), get(`forecasts/${id}.json`)]);
   const res = Object.entries(b.resolutions ?? {});
-  view.innerHTML = `<p class="small"><a href="#/batches">← Batches</a></p><h1>Batch #${id}</h1>
+  view.innerHTML = `<p class="back"><a href="#/batches">← Batches</a></p><h1>Batch #${id}</h1>
   <section class="card"><dl class="kv">
     <dt>Committed</dt><dd>${utc(b.committed_at)}, slot ${b.committed_slot.toLocaleString("en")} (${ext(explorer("tx", b.sig, l.cluster), "transaction")})</dd>
     <dt>Forecasts</dt><dd>${b.count}, made ${utc(b.window_start)}${b.window_end !== b.window_start ? ` to ${utc(b.window_end)}` : ""}</dd>
@@ -286,12 +311,12 @@ async function forecastView(batchId, i) {
   if (!r) throw new Error("Not found.");
   const lead = r.created_at + 23 * 3600 - b.committed_at;
   const inp = r.inputs;
-  view.innerHTML = `<p class="small"><a href="#/batch/${batchId}">← Batch #${batchId}</a></p>
+  view.innerHTML = `<p class="back"><a href="#/batch/${batchId}">← Batch #${batchId}</a></p>
   <h1>${label(r)} <span class="muted" style="font-weight:400">${esc(shown(r.name))}</span></h1>
   <p class="lede">${esc(r.dex)} pool launched ${utc(r.created_at)}${r.created_sig ? ` (${ext(explorer("tx", r.created_sig, "mainnet-beta"), "creation transaction")})` : ""}. ${r.cohort === "active1h" ? "Sampled at about one hour old, because it was still trading." : "Sampled at launch."}</p>
   <div class="big">
-    <div><span class="muted">Chance it is still trading 24 hours after launch</span><b>${pctBp(r.p24)}</b>${badge(r, 24)}${outcomeText(r, 24)}</div>
-    <div><span class="muted">… and 72 hours after launch</span><b>${pctBp(r.p72)}</b>${badge(r, 72)}${outcomeText(r, 72)}</div>
+    <div><span class="muted">Chance it is still trading 24 hours after launch</span><b>${pie(r.p24)}${pctBp(r.p24)}</b>${badge(r, 24)}${outcomeText(r, 24)}</div>
+    <div><span class="muted">… and 72 hours after launch</span><b>${pie(r.p72)}${pctBp(r.p72)}</b>${badge(r, 72)}${outcomeText(r, 72)}</div>
   </div>
   <div class="grid2">
     <section class="card"><h2>What the agent saw at hour one</h2>
@@ -315,7 +340,7 @@ async function forecastView(batchId, i) {
 async function binView(h, k) {
   const [s, members] = await Promise.all([get("summary.json"), get(`bins/${h}-${k}.json`)]);
   const b = s.calibration[h][k];
-  view.innerHTML = `<p class="small"><a href="#/">← Scoreboard</a></p>
+  view.innerHTML = `<p class="back"><a href="#/">← Scoreboard</a></p>
   <h1>Forecasts of ${pctBp(b.lo_bp)} to ${pctBp(Math.min(b.hi_bp, 10000))} at ${h} hours</h1>
   <p class="lede">${b.n} resolved forecasts averaged ${pctF(b.mean ?? 0)}; ${b.alive ?? 0} of those pools (${pctF(b.observed ?? 0)}) were still trading at ${h} hours.</p>
   <section class="card"><table><thead><tr><th>Token</th><th class="num">Forecast</th><th>Outcome</th></tr></thead><tbody>${[...members]
@@ -375,6 +400,8 @@ async function methodView() {
 
 async function route() {
   const [, page, ...args] = (location.hash || "#/").split("/");
+  const section = !page || page === "bin" ? "#/" : ["batches", "batch", "forecast"].includes(page) ? "#/batches" : page === "method" ? "#/method" : "";
+  document.querySelectorAll("nav a").forEach((a) => (a.getAttribute("href") === section ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   try {
     if (!page) await scoreboard();
     else if (page === "batches") await batchesView();
