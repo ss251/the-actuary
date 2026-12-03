@@ -235,7 +235,9 @@ async function runVerify(b, i) {
     }
     out.innerHTML = html + rpcNote("This page read the batch account, the program and the commit transaction", "the creation transactions of 20 pools, picked at random in your browser (npm run verify reads every one),") + '<p class="small muted">It recomputed every hash, forecast and score in your browser.</p>';
     bindRpc(() => runVerify(b, i));
-    btn.textContent = checks.some((c) => c.ok === false) ? "Some checks failed" : checks.some((c) => c.unchecked) ? "Checks pass; launch times not read here" : "All checks pass";
+    const retry = !checks.some((c) => c.ok === false) && checks.some((c) => c.unchecked);
+    btn.textContent = checks.some((c) => c.ok === false) ? "Some checks failed" : retry ? "Checks pass; launch times not read, try again in a minute" : "All checks pass";
+    btn.disabled = !retry;
   } catch (e) {
     out.innerHTML = `<p class="error">${esc(e.message)}</p>`;
     btn.textContent = "Try again";
