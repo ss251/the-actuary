@@ -99,7 +99,7 @@ h1 { font-family: var(--serif); font-size: 36px; line-height: 1.15; font-weight:
 h2 { font-size: 17px; line-height: 1.3; font-weight: 620; letter-spacing: -0.005em; margin: 0 0 14px; }
 .lede { font-size: 18px; line-height: 1.5; color: var(--ink-2); max-width: 62ch; margin: 0; text-wrap: pretty; }
 .hero { margin-bottom: 32px; }
-.hero h1 { font-size: 46px; line-height: 1.06; letter-spacing: -0.022em; max-width: 19ch; margin-bottom: 16px; }
+.hero h1 { font-size: 46px; line-height: 1.06; letter-spacing: -0.022em; max-width: 24ch; margin-bottom: 16px; }
 .page-head { display: flex; gap: 16px 24px; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; margin-bottom: 28px; }
 .page-head > div { flex: 1 1 520px; }
 .page-head button { flex: none; }
@@ -172,6 +172,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .badge.dead { background: var(--dead-tint); color: var(--dead); }
 .badge.pending, .badge.unresolved { background: var(--amber-tint); color: var(--amber); }
 .due { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
 .footnotes { margin: 4px 0 20px; color: var(--muted); font-size: 13px; }
 .footnotes p { max-width: 90ch; margin: 0 0 8px; }
 .footnotes .badge { margin-right: 6px; }
@@ -223,7 +224,7 @@ button:disabled { cursor: progress; }
 .checks li.fail .icon::before { content: "✕"; }
 .checks li.note .icon { color: var(--ink-2); background: var(--paper-2); font-family: var(--serif); font-size: 13px; }
 .checks li.note .icon::before { content: "i"; }
-.checks .name { display: block; }
+.checks .name { display: block; overflow-wrap: anywhere; }
 .checks .detail { display: block; margin-top: 2px; font-size: 13px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .checks .detail code { font-size: 12px; color: var(--ink-2); background: var(--paper-2); padding: 1px 5px; border-radius: 5px; }
 
@@ -255,6 +256,7 @@ footer {
   th { white-space: normal; }
   .badge { font-size: 11px; padding: 1px 7px; }
   .prob { flex-direction: column; align-items: flex-end; gap: 1px; }
+  .prob .due { display: none; }
   .big { grid-template-columns: 1fr; gap: 12px; }
   .big b { font-size: 38px; }
   .stat b { font-size: 26px; }

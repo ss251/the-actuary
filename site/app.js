@@ -300,7 +300,7 @@ function checksTable(r) {
       const k = r.checks[c];
       const d = r.checks[`${c}_dest`];
       const moved = d && d.status === "ok" ? ` <span class="small muted">+ ${d.trades} in the pool it migrated to</span>` : "";
-      return `<tr><td>Hour ${c.slice(1)}</td><td>${utc(k.at)}</td><td class="num">${k.status === "ok" ? k.trades : esc(k.status)}${moved}</td></tr>`;
+      return `<tr><td class="nowrap">Hour ${c.slice(1)}</td><td>${utc(k.at)}</td><td class="num">${k.status === "ok" ? k.trades : esc(k.status)}${moved}</td></tr>`;
     })
     .join("")}</tbody></table>`;
 }
