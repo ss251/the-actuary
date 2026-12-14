@@ -138,10 +138,28 @@ async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
   res.writeHead(200, { ...headers, "content-length": data.length }).end(req.method === "HEAD" ? undefined : data);
 }
 
+const SECURITY_HEADERS = {
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+};
+
+async function handle(req: IncomingMessage, res: ServerResponse) {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", "http://localhost");
+  } catch {
+    return void res.writeHead(400).end("bad request");
+  }
+  if (url.pathname === "/healthz") return void res.writeHead(200).end("ok");
+  if (url.pathname.startsWith("/_sync/")) return sync(req, res, url);
+  if (req.method === "GET" || req.method === "HEAD") return serve(req, res, url);
+  res.writeHead(405).end();
+}
+
 createServer((req, res) => {
-  const url = new URL(req.url ?? "/", "http://localhost");
-  const run = url.pathname === "/healthz" ? Promise.resolve(void res.writeHead(200).end("ok")) : url.pathname.startsWith("/_sync/") ? sync(req, res, url) : req.method === "GET" || req.method === "HEAD" ? serve(req, res, url) : Promise.resolve(void res.writeHead(405).end());
-  run.catch((e) => {
+  handle(req, res).catch((e) => {
     console.error(JSON.stringify({ t: new Date().toISOString(), msg: "request failed", path: req.url?.slice(0, 200), error: String(e).slice(0, 300) }));
     if (!res.headersSent) res.writeHead(500);
     res.end();

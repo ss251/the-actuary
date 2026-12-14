@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -48,6 +49,29 @@ describe("host", () => {
     const etag = r.headers.get("etag")!;
     assert.equal((await fetch(url + "/data/batches/1.json", { headers: { "if-none-match": etag } })).status, 304);
     assert.equal((await fetch(url + "/data/batches/missing.json")).status, 404);
+  });
+
+  it("answers a request target that is not a URL with 400 and keeps serving (A1)", async () => {
+    const { url } = await start();
+    const raw = (target: string) =>
+      new Promise<string>((resolve) => {
+        const sock = connect(Number(new URL(url).port), "127.0.0.1", () => sock.write(`GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`));
+        let out = "";
+        sock.on("data", (d) => (out += d));
+        sock.on("close", () => resolve(out.split("\r\n")[0] ?? ""));
+        sock.on("error", () => resolve(""));
+      });
+    for (const target of ["//:99999/", "//%2f", "//[::1/x", "http://[::1/x", "/%", "/%E0%A4%A"]) assert.match(await raw(target), /HTTP\/1.1 (400|404)/, target);
+    assert.equal((await fetch(url + "/healthz")).status, 200, "the host is still up");
+  });
+
+  it("sends a content security policy and nosniff on every answer (A3)", async () => {
+    const { url } = await start();
+    for (const path of ["/", "/healthz", "/data/none.json", "/_sync/manifest"]) {
+      const r = await fetch(url + path);
+      assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/, path);
+      assert.equal(r.headers.get("x-content-type-options"), "nosniff", path);
+    }
   });
 
   it("refuses sync without the right token, and has no sync at all without a token", async () => {
