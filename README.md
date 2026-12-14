@@ -33,6 +33,8 @@ The numbers below are read from `site/data/summary.json` as exported on 14 Dec 2
 | Brier score at 24 h (lower is better) | 0.0709 for the model, 0.0780 for a constant 1.5% forecast | `summary.json` `brier.24` |
 | Brier score at 72 h | 0.0136 for the model, 0.0141 for a constant 0.65% forecast | `summary.json` `brier.72` |
 
+**One stop.** Everything ran without a gap from 2 Dec until 14 Dec, when the services were stopped on purpose for about 70 minutes: the collector from 12:28 to 13:37 UTC (69 minutes) and the hourly agent between its 12:05 run and a late run at 13:37, so the batch that belongs to 13:05 was committed 32 minutes late as No. 286, with 99 forecasts against about 200 in a normal hour. Pools that reached one hour of age during the stop were not snapshotted in time, so they have no forecast; pools created during the stop were not sampled at launch. The four outcome resolves that fell due in that hour (batches 261 and 262 at 24 h, 213 and 214 at 72 h) were posted at 13:37 with every pool resolved, but their checks were taken up to 83 minutes after the nominal time (the `lateSec` field in `data/collector.log`, which is not in git). The table above is a snapshot from before the stop.
+
 The scoreboard counts only batches committed after the program's last deploy, whose every forecast names its pool's mainnet creation transaction, and which were committed before their first 24-hour window opened. 272 of the 276 batches meet that rule (`site/data/ledger.json`, `launch_proofs` and `committed_in_time`). Pools that could not be checked in time are marked unresolved and left out of the score (4 at 24 h and 2 at 72 h in the database).
 
 The 24-hour calibration, from the same export. "Mean forecast" is the average sealed probability in the band, and "observed" is the share that were still trading:
@@ -53,13 +55,13 @@ On-chain addresses (Solana devnet):
 - Program: [`DXdJ14iAQM3daXhY5wLKGsTvsYxPi97kXKoPZsoWiNob`](https://explorer.solana.com/address/DXdJ14iAQM3daXhY5wLKGsTvsYxPi97kXKoPZsoWiNob?cluster=devnet)
 - Ledger (a PDA of the program, seeded by the authority): [`r71NkzWNp68nKF1YCt5ja4WoHcub9tgmhqmsYy7QYUj`](https://explorer.solana.com/address/r71NkzWNp68nKF1YCt5ja4WoHcub9tgmhqmsYy7QYUj?cluster=devnet)
 - Authority that signs commits and resolutions: [`Enj5TKcvWtuSX4vaQTjqJT36JAv7UFBmVJjyf2Sc4S7r`](https://explorer.solana.com/address/Enj5TKcvWtuSX4vaQTjqJT36JAv7UFBmVJjyf2Sc4S7r?cluster=devnet)
-- Program upgrade authority, read from the program's data account on 14 Dec 2026: `45zVbgvAxg17wBRbnPcCPsJNRhmLwkmBFwFkbkAoLCs2`. It is not null, so the program can still be upgraded.
+- Program upgrade authority: none. The program was frozen on 14 Dec 2026 (19:09 IST, 13:39 UTC) in [this transaction](https://explorer.solana.com/tx/3ocya69fkneB9hokA8DMcxzo7C3a85yJ7zQmfeWiJ9qfVvHo8A2SCGyw5dqcKZVU7tvimjUeYzgoiaLunmT3eZbj?cluster=devnet), and its data account now holds no upgrade authority, so the program can no longer be changed. Its last deploy is slot 528,729,798.
 - Model `actuary-v0` registered in [this transaction](https://explorer.solana.com/tx/SAxDgrFCBaLKkfYnefZUuS49woMxpmyz5aHqvdYLdy42U5qAzGJA2yasSRNbTchiZFaLUJTfAPzW7NN4AjcuQBw?cluster=devnet), model hash `8744be4161ce13263059d94cb2bdb35c21b9001c2f9525e62e7d5ff9afb4e7f6`.
-- Latest batch at time of writing (No. 275): [seal transaction](https://explorer.solana.com/tx/3SnZKH6SpjakTjNR861UNcUp8SaEw73XNxc94TbKvBKbDi15G3ZjrtkPRkgcbGYgvczCmjPbLPai6U7x3QdHHSSN?cluster=devnet).
+- A batch sealed on 14 Dec 2026 (No. 286, 13:37 UTC): [seal transaction](https://explorer.solana.com/tx/3XgM5stMh5kwCcGp9cuVzc5hytWGGkc5rRTg8poy8nv98GEsx9gRrqux4z4ryUhqq1sF4k9c7qJYW8RoLDjN27Nq?cluster=devnet).
 
 ![Verify result for bill No. 200](docs/verify-result.jpg)
 
-The screenshot above is a Verify run in a browser on 14 Dec 2026 for bill No. 200: 26 checks passed and 1 note. The note says the program can still be upgraded by `45zVbg...AoLCs2`.
+The screenshot above is a Verify run in a browser on 14 Dec 2026, after the freeze, for bill No. 200: 26 checks passed and 1 note. The note says the program can no longer be upgraded.
 
 ## How it works
 
@@ -137,7 +139,7 @@ What the browser Verify box checks (`site/actuary-verify.js`, `verifyBatch` and 
 - The program id, authority and ledger address are pinned in the file and not read from the data being checked.
 - Every leaf is canonical JSON, the leaves hash to the published root, no pool appears twice in a batch.
 - The Batch account at the address derived from the ledger and batch number exists, belongs to the ledger, and holds the same root and count; the seal transaction carries the same root, count and window.
-- The program has not been redeployed since the batch was committed. If the program has an upgrade authority, Verify reports it as a note.
+- The program has not been redeployed since the batch was committed. Verify reads the program's data account and reports its upgrade authority, or the lack of one, as a note.
 - The model file hashes to the on-chain model hash, every leaf names it, and every forecast follows from its inputs under that model.
 - Launch times match the block time of the pool's creation transaction on mainnet (20 random pools per bill in the browser; all of them with `npm run verify`).
 - The batch was committed before any of its 24-hour outcome windows opened.
@@ -208,7 +210,7 @@ On 14 Dec 2026, in a fresh `git clone` of this branch, with Node v24.23.0:
 | `npm run agent` with no keypair | Fails with `ENOENT ... keys/authority.json`. |
 | `npm run agent init` with an unfunded keypair | Setup fails with `This account may not be used to pay transaction fees`; the other stages log no forecasts and nothing to commit. A funded devnet run was not repeated in the clone because the faucet step could not be done from the command line. |
 | `npm run export` with an empty database | Runs against devnet and prints zero models and batches. |
-| `npm run verify -- 200 --data http://127.0.0.1:8787/data/ --launches 2` | All 26 checks pass, 1 note (upgradable program). |
+| `npm run verify -- 200 --data http://127.0.0.1:8787/data/ --launches 2` | All 26 checks pass, 1 note (the program can no longer be upgraded). |
 | `.env.example` copied to `.env.local`, loaded with `set -a; . ./.env.local; set +a` | The collector reads the key and starts; no `ACTUARY_*` variable is set, so defaults apply. |
 | `anchor build` in `program/` | Produces `target/deploy/actuary.so` (179,040 bytes). It warns that the generated program keypair does not match the id in the source; that keypair is not used. |
 | `bash program/run-tests.sh` | 6 passing against a local validator. |
@@ -224,12 +226,12 @@ Everything in this repository was written from 2 Dec 2026. The git history has 2
 - 2 Dec: the collector with its SQLite store and call log; the Anchor program, its tests and the devnet deployment; the hourly agent; the fitted model `actuary-v0` (registered on chain at 14:59 UTC); the batch export; the browser and command-line verifier and the first static scoreboard; launch-time proofs from mainnet creation transactions; outcome leaves for every forecast.
 - 3 Dec: the site redesigned as one numbered bill per hourly batch, with self-hosted fonts, a status line for Verify and phone layouts.
 
-The runtime record (the database and `site/data/`) is not in git; it has been produced by the services since 2 Dec 2026. The repository includes three fonts under the SIL OFL (`site/fonts/`) and depends on `@solana/web3.js` and, for the program, Anchor.
+The runtime record (the database and `site/data/`) is not in git; it has been produced by the services since 2 Dec 2026, with the one stop on 14 Dec described above. The repository includes three fonts under the SIL OFL (`site/fonts/`) and depends on `@solana/web3.js` and, for the program, Anchor.
 
 ## Limits and honesty
 
 - **Devnet only.** The seals are on Solana devnet, a test cluster with no promise of keeping its history. They show the order of events, not money at risk.
-- **Not trustless.** The program is still upgradeable: the upgrade authority is `45zVbgvAxg17wBRbnPcCPsJNRhmLwkmBFwFkbkAoLCs2`. It stays so until its owner chooses another key or freezes the program. Verify reports this and fails any batch committed before the latest deploy, which is why the scoreboard starts from the last deploy slot (528,729,798). Batches 0 to 3 are not scored: batches 0 to 2 carry no creation-transaction proofs (0 and 1 were also sealed before the last deploy), and batch 3 was committed after a 24-hour window had already opened.
+- **Not trustless.** The program has had no upgrade authority since 14 Dec 2026 ([freeze transaction](https://explorer.solana.com/tx/3ocya69fkneB9hokA8DMcxzo7C3a85yJ7zQmfeWiJ9qfVvHo8A2SCGyw5dqcKZVU7tvimjUeYzgoiaLunmT3eZbj?cluster=devnet)), so its code cannot change, but the record still rests on one operator key and on CoinGecko (next bullet). Before the freeze the program was upgradeable by a separate key, so Verify fails any batch committed before the latest deploy, which is why the scoreboard starts from the last deploy slot (528,729,798). Batches 0 to 3 are not scored: batches 0 to 2 carry no creation-transaction proofs (0 and 1 were also sealed before the last deploy), and batch 3 was committed after a 24-hour window had already opened.
 - **One operator.** The authority key both commits forecasts and posts outcomes. The program checks the horizon and the counts; it does not check the outcomes. Nothing on chain forces every forecast to be committed, and the outcomes follow CoinGecko's trade counts at the time of the check.
 - **Simple model.** `actuary-v0` is a ridge logistic regression with seven inputs, fitted on 2 Dec 2026 to 1,002 Solana pools aged 24.0 to 24.6 hours, 15 of which were still trading (3 only through migration). Its cross-validated Brier score on that sample was 0.01393 against 0.01475 for the base rate, and its cross-validated AUC was 0.89. The 72-hour model reuses the 24-hour weights with a shifted intercept, fitted on 618 pools of which 4 were still trading, and has no held-out score. Training figures are in `models/actuary-v0.json` and `models/actuary-v0.report.json`.
 - **The live record does not match the training sample.** The live rate of pools still trading is 8.0% at 24 h (3,919 of 48,900) and 1.4% at 72 h (569 of 39,860); the training samples had 1.5% and 0.65%. The model's Brier score beats a constant 1.5% forecast (0.0709 against 0.0780), but a constant forecast equal to the live 24-hour rate, chosen with hindsight, would score 0.0737 (rate x (1 - rate), computed from the figures above), so the model's edge over that is small. The calibration table above shows under-forecasting in most bands. This repository does not analyse why, but the live batches mix a launch-time sample and an about-one-hour-old sample, which the training set did not.
