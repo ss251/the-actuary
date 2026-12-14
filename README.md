@@ -6,6 +6,9 @@ Powered by [CoinGecko API](https://www.coingecko.com/en/api/). Pool pages link t
 
 Entry in the CoinGecko "Long Tail: AI Agents" hackathon on Superteam Earn.
 
+- **Live site:** <https://actuary-site-production.up.railway.app/> (Railway; the record is refreshed after every hourly batch)
+- **Source:** <https://github.com/ss251/the-actuary>
+
 ![Scoreboard: track record at 24 hours](docs/scoreboard.jpg)
 
 ## Who it is for
@@ -186,7 +189,11 @@ import("@solana/web3.js").then(({ Keypair }) => {
 
 Two things are fixed in code and have to change if you run your own record: the program id and authority public key in `src/config.ts`, and the `PINNED` program, authority and ledger in `site/actuary-verify.js`. Without that, `src/chain.ts` talks to the deployed program with your own authority, which creates a separate ledger, and the Verify code still checks the original ledger.
 
-To run it as services, `ops/` holds systemd units: the collector (always on), creations (timer, every 5 minutes), the agent (timer, hourly at :05, followed by an export) and the site.
+To run it as services, `ops/` holds systemd units: the collector (always on), creations (timer, every 5 minutes), the agent (timer, hourly at :05, followed by an export and a push to the hosted site) and the site.
+
+### Hosting
+
+The collector, agent and database run on one machine that accepts no inbound connections. The public site is a separate, stateless host (`scripts/host.ts`, `Dockerfile`, `railway.json`) that serves `site/` and the exported record under `/data/`. After each hourly export the agent's unit runs `scripts/push-public.ts`, which uploads the files that changed over HTTPS to the host's token-protected `/_sync/` endpoints (set `ACTUARY_SYNC_TOKEN` on both sides; the host has no sync endpoints without it). The record is public; the token only decides who may replace it. `npm test` covers the host and the push script.
 
 ### What was checked by running it
 
