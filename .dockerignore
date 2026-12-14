@@ -1,0 +1,10 @@
+.git
+.env*
+keys
+data
+node_modules
+program
+models
+ops
+src
+site/data
