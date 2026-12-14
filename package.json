@@ -14,7 +14,10 @@
     "fit": "node --disable-warning=ExperimentalWarning scripts/fit-v0.ts",
     "export": "node --disable-warning=ExperimentalWarning scripts/export-public.ts",
     "verify": "node --disable-warning=ExperimentalWarning scripts/verify.ts",
-    "site": "node --disable-warning=ExperimentalWarning scripts/serve.ts"
+    "site": "node --disable-warning=ExperimentalWarning scripts/serve.ts",
+    "host": "node --disable-warning=ExperimentalWarning scripts/host.ts",
+    "push": "node --disable-warning=ExperimentalWarning scripts/push-public.ts",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\""
   },
   "dependencies": {
     "@solana/web3.js": "^1.99.0"

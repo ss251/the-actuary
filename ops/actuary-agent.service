@@ -7,8 +7,10 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=%h/hackathons/longtail/actuary
 EnvironmentFile=%h/hackathons/longtail/actuary/.env.local
+EnvironmentFile=-%h/.config/actuary/sync.env
 ExecStart=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning src/agent.ts tick
 ExecStopPost=%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning scripts/export-public.ts
+ExecStopPost=-%h/.local/share/mise/installs/node/24/bin/node --disable-warning=ExperimentalWarning scripts/push-public.ts https://actuary-site-production.up.railway.app
 StandardOutput=append:%h/hackathons/longtail/actuary/data/agent.log
 StandardError=append:%h/hackathons/longtail/actuary/data/agent.log
 TimeoutStartSec=15min
